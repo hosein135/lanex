@@ -246,7 +246,7 @@ def _gtkwave_darwin_probe() -> Dict[str, Any]:
     result["path"] = st["path"]
     if not result.get("ready"):
         result["missing"] = [f"GTKWave at {st['path']} did not start. "
-                             f"Reinstall it in Terminal with:  {gtkwave_mac.FIX_COMMAND}"]
+                             "Click Install on GTKWave in the Tools tab to rebuild it."]
     return result
 
 

@@ -989,10 +989,8 @@ def _strategy_brew(env: Dict[str, Any], key: str) -> Optional[List[str]]:
         "verilator": [brew, "install", "verilator"],
         "iverilog": [brew, "install", "icarus-verilog"],
         "graphviz": [brew, "install", "graphviz"],
-        # Homebrew-core gained a `gtkwave` FORMULA in 2024 (the old CASK was
-        # broken on modern macOS — Perl Switch.pm — and was removed). If brew
-        # says "No available formula", the user's brew predates it: brew update.
-        "gtkwave": [brew, "install", "gtkwave"],
+        # No gtkwave: Homebrew ships it in no form any more (no formula, the
+        # cask was deleted). install_tool builds it on macOS (gtkwave_mac).
         # docker/podman never reach this generic strategy on macOS —
         # install_tool routes them to _install_engine_macos (cask rename,
         # --force retry, podman machine setup). Kept for completeness.
@@ -2656,27 +2654,45 @@ def _install_docker_dmg_darwin(key: str = "docker") -> Dict[str, Any]:
 
 
 def _install_gtkwave_macos(key: str) -> Dict[str, Any]:
-    """The Homebrew gtkwave formula, placed ahead of a legacy cask launcher."""
+    """GTKWave on macOS: built from its pinned upstream commit into LanEx's own
+    folder, with Homebrew's GTK libraries (Homebrew itself no longer ships
+    GTKWave; see gtkwave_mac). A legacy cask launcher on PATH is left alone."""
     from . import gtkwave_mac
 
-    brew = _brew_path() or "brew"
+    def fail(reason: str, **extra: Any) -> Dict[str, Any]:
+        _emit("installer_error", {"key": key, "message": reason})
+        return {"ok": False, "reason": reason, "guidance": reason, **extra}
+
+    brew = _brew_path()
+    if not brew:
+        return fail("GTKWave is built with Homebrew's GTK libraries, and Homebrew is not "
+                    "installed. Install it from https://brew.sh, then click Install again.",
+                    url="https://brew.sh", url_label="Open brew.sh")
+    if not gtkwave_mac.command_line_tools_present():
+        return fail("Building GTKWave needs Apple's Command Line Tools. Run "
+                    "`xcode-select --install` in Terminal, finish its dialog, then click "
+                    "Install again.")
     before = gtkwave_mac.status()
     if before.get("legacy"):
         _emit("installer_info", {"key": key, "message":
               "the GTKWave on PATH is the old GTKWave app, which no longer runs on this "
-              "macOS; installing the current Homebrew GTKWave (the old app is kept)"})
-
-    def run(argv: List[str]) -> Dict[str, Any]:
-        return _run_argv(argv, label="brew " + " ".join(argv[1:]), key=key)
-
-    st = gtkwave_mac.install_formula(run, brew)
+              "macOS; building the current GTKWave for LanEx (the old app is kept)"})
+    prefix = gtkwave_mac.install_dir()
+    script = gtkwave_mac.build_script(brew, prefix, gtkwave_mac.source_dir())
+    res = _run_argv(["/bin/bash", "-c", script],
+                    label=f"gtkwave (build {gtkwave_mac.GTKWAVE_COMMIT[:12]})", key=key)
     if _is_cancelled(key):
         return _cancelled_result(key)
-    if st.get("ready"):
-        return {"ok": True, "method": "brew", "label": "brew install gtkwave", "path": st["path"]}
-    reason = st.get("message") or gtkwave_mac.BROKEN_MESSAGE
-    _emit("installer_error", {"key": key, "message": reason})
-    return {"ok": False, "reason": reason, "guidance": reason}
+    st = gtkwave_mac.status()
+    if res.get("rc") == 0 and st.get("ready"):
+        msg = f"GTKWave installed to {prefix}."
+        if st.get("legacy"):
+            msg += (f" Typing gtkwave in your own Terminal still finds the old app at "
+                    f"{st['legacy']}; LanEx uses the new one.")
+        _emit("installer_info", {"key": key, "message": msg})
+        return {"ok": True, "method": "source", "label": "gtkwave (pinned upstream build)",
+                "path": st["path"]}
+    return fail(gtkwave_mac.failure_reason(res.get("rc")), rc=res.get("rc"))
 
 
 def _install_xquartz_macos(key: str) -> Dict[str, Any]:
@@ -2835,7 +2851,7 @@ def install_tool(key: str) -> Dict[str, Any]:
             return _install_gds3d()
         if key in ("docker", "podman") and sys.platform == "darwin":
             return _install_engine_macos(key)
-        if key == "gtkwave" and sys.platform == "darwin" and _brew_path():
+        if key == "gtkwave" and sys.platform == "darwin":
             return _install_gtkwave_macos(key)
         if key == "xquartz":
             return _install_xquartz_macos(key)
@@ -3852,12 +3868,26 @@ def _uninstall_engine_macos(key: str) -> Dict[str, Any]:
             "what was tried."}
 
 
+def _uninstall_gtkwave_macos() -> Dict[str, Any]:
+    """Remove LanEx's own GTKWave build. Homebrew's GTK libraries stay (other
+    programs may use them) and so does an old gtkwave.app. Idempotent."""
+    from . import gtkwave_mac
+
+    removed = gtkwave_mac.remove_build()
+    out: Dict[str, Any] = {"ok": True, "method": "rm", "key": "gtkwave", "removed": removed}
+    if not removed:
+        out["already_absent"] = True
+    return out
+
+
 def uninstall_tool(key: str) -> Dict[str, Any]:
     """Try to uninstall a tool via pip or system package manager."""
     if key == "gds3d":
         return _uninstall_gds3d()
     if key in ("docker", "podman") and sys.platform == "darwin":
         return _uninstall_engine_macos(key)
+    if key == "gtkwave" and sys.platform == "darwin":
+        return _uninstall_gtkwave_macos()
 
     own = own_dependency_reason(key)
     if own:
@@ -3928,7 +3958,6 @@ def uninstall_tool(key: str) -> Dict[str, Any]:
         brew_map = {
             "iverilog": ["brew", "uninstall", "icarus-verilog"],
             "graphviz": ["brew", "uninstall", "graphviz"],
-            "gtkwave": ["brew", "uninstall", "gtkwave"],
             "yosys": ["brew", "uninstall", "yosys"],
             "verilator": ["brew", "uninstall", "verilator"],
             "magic": ["brew", "uninstall", "magic"],

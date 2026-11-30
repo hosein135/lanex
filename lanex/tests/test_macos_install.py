@@ -540,10 +540,18 @@ def test_gtkwave_legacy_launcher_is_recognised(tmp_path):
     assert not gtkwave_mac.is_legacy_launcher(None)
 
 
-def test_gtkwave_resolve_prefers_formula_and_rejects_legacy(monkeypatch, tmp_path):
+def _gtkwave_home(monkeypatch, tmp_path):
+    """LANEX_HOME in tmp, so LanEx's own GTKWave build lives under it."""
+    home = tmp_path / "lanex-home"
+    monkeypatch.setenv("LANEX_HOME", str(home))
+    return home
+
+
+def test_gtkwave_resolve_prefers_lanex_build_and_rejects_legacy(monkeypatch, tmp_path):
     from lanex.controller import desktop, gtkwave_mac
 
     monkeypatch.setattr(sys, "platform", "darwin")
+    home = _gtkwave_home(monkeypatch, tmp_path)
     legacy = _perl_launcher(tmp_path / "usr" / "local" / "bin" / "gtkwave")
     formula = tmp_path / "opt" / "gtkwave"
     monkeypatch.setattr(gtkwave_mac, "_path_hit", lambda: str(legacy))
@@ -551,13 +559,33 @@ def test_gtkwave_resolve_prefers_formula_and_rejects_legacy(monkeypatch, tmp_pat
     monkeypatch.setattr(gtkwave_mac, "_executable", lambda p: Path(p).is_file())
     st = gtkwave_mac.status()
     assert st["ready"] is False and st["legacy"] == str(legacy)
-    assert "brew install gtkwave" in st["message"] and "@INC" not in st["message"]
+    # No dead brew command: Homebrew has no GTKWave any more.
+    assert "brew install gtkwave" not in st["message"] and "@INC" not in st["message"]
+    assert "Tools tab" in st["message"]
     assert installer._verify_install("gtkwave") is False
+    # A tap's opt/gtkwave binary counts...
     _native_bin(formula)
     assert gtkwave_mac.resolve() == str(formula)
+    # ...but LanEx's own build wins.
+    built = _native_bin(home / "tools" / "gtkwave" / "bin" / "gtkwave")
+    assert gtkwave_mac.built_binary() == built
+    assert gtkwave_mac.resolve() == str(built)
     # The shared check drives the installer's verify and the launch path.
     assert installer._verify_install("gtkwave") is True
-    assert desktop._resolve_bin(desktop._TOOLS["gtkwave"]) == str(formula)
+    assert desktop._resolve_bin(desktop._TOOLS["gtkwave"]) == str(built)
+
+
+def test_gtkwave_not_installed_message_on_mac_names_the_build(monkeypatch, tmp_path):
+    from lanex.controller import gtkwave_mac
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    _gtkwave_home(monkeypatch, tmp_path)
+    monkeypatch.setattr(gtkwave_mac, "_path_hit", lambda: None)
+    monkeypatch.setattr(gtkwave_mac, "_formula_candidates", lambda: [])
+    st = gtkwave_mac.status()
+    assert st["ready"] is False and st["legacy"] is None
+    assert "brew" not in st["message"].lower()
+    assert "Tools tab" in st["message"] and "builds" in st["message"]
 
 
 def test_gtkwave_resolve_off_macos_is_the_plain_lookup(monkeypatch):
@@ -568,36 +596,114 @@ def test_gtkwave_resolve_off_macos_is_the_plain_lookup(monkeypatch):
     assert gtkwave_mac.resolve() == "/usr/bin/gtkwave"
 
 
-def test_gtkwave_install_links_over_the_legacy_launcher(monkeypatch, tmp_path):
+def test_gtkwave_build_script_is_pinned_verified_and_staged(tmp_path):
+    from lanex.controller import gtkwave_mac
+
+    prefix = tmp_path / "home" / "tools" / "gtkwave"
+    src = tmp_path / "home" / "tools" / "gtkwave-src"
+    script = gtkwave_mac.build_script("/usr/local/bin/brew", prefix, src)
+    commit = gtkwave_mac.GTKWAVE_COMMIT
+    assert len(commit) == 40 and all(c in "0123456789abcdef" for c in commit)
+    # Fetched by commit, retried, and checked against the pin before any build.
+    assert f"fetch --depth 1 {gtkwave_mac.GTKWAVE_REPO} {commit}" in script
+    assert "for i in 1 2 3" in script
+    assert f'rev-parse HEAD)" = {commit} ] || exit 12' in script
+    # Homebrew provides libraries only; GTKWave itself never comes from brew.
+    assert "install gtkwave" not in script and "--cask" not in script
+    for dep in ("gtk+3", "gtk4", "gtk-mac-integration", "json-glib", "meson"):
+        assert dep in script
+    # The build goes to a staging copy; the old prefix is replaced only after
+    # it compiled and installed, then the new binary must start.
+    assert "DESTDIR=" in script
+    assert script.index("meson compile") < script.index("&& mv ")
+    assert "--version || exit 16" in script
+    # Never writes outside LanEx's own folder.
+    assert "/usr/local/bin/gtkwave" not in script and "brew link" not in script
+    assert "sudo" not in script
+
+
+def test_gtkwave_failure_reasons_are_plain_and_name_the_step():
+    from lanex.controller import gtkwave_mac
+
+    assert "Downloading the GTKWave source" in gtkwave_mac.failure_reason(11)
+    assert "partial download is never used" in gtkwave_mac.failure_reason(11)
+    assert "did not match the pinned commit" in gtkwave_mac.failure_reason(12)
+    assert "Compiling GTKWave failed" in gtkwave_mac.failure_reason(14)
+    assert gtkwave_mac.failure_reason(1).startswith("Building GTKWave failed.")
+
+
+def test_gtkwave_macos_install_without_brew_or_clt_says_what_to_do(monkeypatch, tmp_path):
     from lanex.controller import gtkwave_mac
 
     monkeypatch.setattr(sys, "platform", "darwin")
+    _gtkwave_home(monkeypatch, tmp_path)
+    ran = []
+    monkeypatch.setattr(installer, "_run_argv", lambda *a, **k: ran.append(a) or {"rc": 0})
+    monkeypatch.setattr(installer, "_brew_path", lambda: None)
+    r = installer._install_gtkwave_macos("gtkwave")
+    assert r["ok"] is False and "https://brew.sh" in r["reason"] and not ran
+    monkeypatch.setattr(installer, "_brew_path", lambda: "/usr/local/bin/brew")
+    monkeypatch.setattr(gtkwave_mac, "command_line_tools_present", lambda: False)
+    r = installer._install_gtkwave_macos("gtkwave")
+    assert r["ok"] is False and "xcode-select --install" in r["reason"] and not ran
+
+
+def test_gtkwave_macos_install_runs_the_build_and_reports(monkeypatch, tmp_path):
+    from lanex.controller import gtkwave_mac
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    home = _gtkwave_home(monkeypatch, tmp_path)
     legacy = _perl_launcher(tmp_path / "bin" / "gtkwave")
-    formula = tmp_path / "opt" / "gtkwave"
-    monkeypatch.setattr(gtkwave_mac, "_formula_candidates", lambda: [str(formula)])
     monkeypatch.setattr(gtkwave_mac, "_path_hit", lambda: str(legacy))
+    monkeypatch.setattr(gtkwave_mac, "_formula_candidates", lambda: [])
     monkeypatch.setattr(gtkwave_mac, "_executable", lambda p: Path(p).is_file())
+    monkeypatch.setattr(gtkwave_mac, "command_line_tools_present", lambda: True)
+    monkeypatch.setattr(installer, "_brew_path", lambda: "/usr/local/bin/brew")
+    monkeypatch.setattr(installer, "_is_cancelled", lambda key: False)
     calls = []
 
-    def run(argv):
+    def build_fails(argv, **kw):
         calls.append(argv)
-        if argv[1] == "install":
-            _native_bin(formula)
-            return {"rc": 1, "output": ["Error: Could not symlink bin/gtkwave",
-                                        "Target /usr/local/bin/gtkwave already exists."]}
-        return {"rc": 0, "output": []}
+        return {"rc": 14}
 
-    st = gtkwave_mac.install_formula(run, "brew")
-    assert calls == [["brew", "install", "gtkwave"], ["brew", "link", "--overwrite", "gtkwave"]]
-    assert st["ready"] is True and st["path"] == str(formula)
+    monkeypatch.setattr(installer, "_run_argv", build_fails)
+    r = installer._install_gtkwave_macos("gtkwave")
+    assert r["ok"] is False and "Compiling GTKWave failed" in r["reason"]
+    assert calls[0][:2] == ["/bin/bash", "-c"] and gtkwave_mac.GTKWAVE_COMMIT in calls[0][2]
+
+    def build_ok(argv, **kw):
+        _native_bin(home / "tools" / "gtkwave" / "bin" / "gtkwave")
+        return {"rc": 0}
+
+    monkeypatch.setattr(installer, "_run_argv", build_ok)
+    r = installer._install_gtkwave_macos("gtkwave")
+    assert r["ok"] is True and r["path"] == str(home / "tools" / "gtkwave" / "bin" / "gtkwave")
     assert legacy.exists()  # the user's old app is never deleted
+
+
+def test_gtkwave_macos_uninstall_removes_only_lanex_build(monkeypatch, tmp_path):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    home = _gtkwave_home(monkeypatch, tmp_path)
+    built = _native_bin(home / "tools" / "gtkwave" / "bin" / "gtkwave")
+    (home / "tools" / "gtkwave-src").mkdir(parents=True)
+    other = _native_bin(home / "tools" / "other" / "keep")
+    legacy = _perl_launcher(tmp_path / "bin" / "gtkwave")
+    r = installer.uninstall_tool("gtkwave")
+    assert r["ok"] is True and not built.exists()
+    assert not (home / "tools" / "gtkwave-src").exists()
+    assert other.exists() and legacy.exists()
+    again = installer.uninstall_tool("gtkwave")
+    assert again["ok"] is True and again.get("already_absent") is True
 
 
 def test_gtkwave_install_routes_to_the_macos_path(monkeypatch):
     monkeypatch.setattr(sys, "platform", "darwin")
-    monkeypatch.setattr(installer, "_brew_path", lambda: "/usr/local/bin/brew")
     monkeypatch.setattr(installer, "_install_gtkwave_macos", lambda key: {"ok": True, "via": key})
-    assert installer.install_tool("gtkwave") == {"ok": True, "via": "gtkwave"}
+    # Routed on every Mac, with or without brew: the macOS path explains a
+    # missing Homebrew instead of falling through to a generic strategy.
+    for brew in ("/usr/local/bin/brew", None):
+        monkeypatch.setattr(installer, "_brew_path", lambda b=brew: b)
+        assert installer.install_tool("gtkwave") == {"ok": True, "via": "gtkwave"}
 
 
 def test_gtkwave_readiness_line_is_plain_words(monkeypatch):
@@ -610,7 +716,8 @@ def test_gtkwave_readiness_line_is_plain_words(monkeypatch):
     probe = provisioning._gtkwave_darwin_probe()
     assert probe["ready"] is False
     assert probe["missing"] == [gtkwave_mac.BROKEN_MESSAGE]
-    assert "brew install gtkwave" in gtkwave_mac.BROKEN_MESSAGE
+    assert "brew install gtkwave" not in gtkwave_mac.BROKEN_MESSAGE
+    assert "Tools tab" in gtkwave_mac.BROKEN_MESSAGE
 
 
 def test_gtkwave_tools_tab_row_uses_the_shared_check(monkeypatch):
@@ -627,13 +734,12 @@ def test_gtkwave_tools_tab_row_uses_the_shared_check(monkeypatch):
     assert out["installed"] is False and out["error"] == gtkwave_mac.BROKEN_MESSAGE
 
 
-def test_install_script_checks_the_gtkwave_formula_not_the_path():
+def test_install_script_runs_no_dead_brew_gtkwave_command():
+    # Homebrew has no GTKWave formula or cask: any brew command for it fails.
     script = (Path(__file__).resolve().parents[2] / "scripts" / "install.sh").read_text(encoding="utf-8")
-    body = script[script.index("brew_stage() {"):]
-    body = body[:body.index("\n}\n")]
-    assert "command -v gtkwave >/dev/null 2>&1 || brew install gtkwave" not in body
-    assert "brew list --formula gtkwave" in body
-    assert "brew link --overwrite gtkwave" in body
+    assert "brew install gtkwave" not in script
+    assert "brew link --overwrite gtkwave" not in script
+    assert "install --cask gtkwave" not in script
 
 
 def test_x11_flags_podman_uses_containers_host_alias(monkeypatch):

@@ -1,16 +1,27 @@
 # Copyright 2026 LanEx Contributors
 # Licensed under the Apache License, Version 2.0
-"""Which GTKWave is usable, shared by the installer, readiness and launch.
+"""Which GTKWave is usable, and how LanEx gets one on macOS.
 
-On macOS two GTKWaves exist. The Homebrew FORMULA (homebrew-core, 2024 on) is a
-native binary that works. The legacy CASK installed ``gtkwave.app`` and linked a
-``gtkwave`` launcher into ``/usr/local/bin``; that launcher is a Perl script
-which needs ``Switch.pm``, a module modern macOS no longer ships, so it dies
-with a Perl ``@INC`` error. A PATH lookup finds that launcher and calls GTKWave
-installed. Here only a working binary counts:
+Homebrew no longer ships GTKWave in any form. The old CASK (``gtkwave.app``)
+was disabled and then deleted, and homebrew-core has no formula: its
+``tap_migrations.json`` still points ``gtkwave`` at homebrew/cask, so
+``brew install gtkwave`` answers "migrated to homebrew/cask" and
+``brew install --cask gtkwave`` answers "No Cask with this name exists". Any
+``brew`` command for GTKWave is a dead end.
 
-* the formula's own binary (``<brew prefix>/opt/gtkwave/bin/gtkwave``) first,
-  which works whether or not ``brew link`` could put it on PATH;
+Upstream GTKWave (github.com/gtkwave/gtkwave) is active and its own CI builds
+and tests it on macOS with Homebrew's GTK libraries. So on a Mac LanEx builds
+it the same way, from one pinned upstream commit, into its own folder
+(``$LANEX_HOME/tools/gtkwave``). Nothing is linked into ``/usr/local/bin`` and
+the user's old ``gtkwave.app`` is never touched.
+
+The old cask also left a ``gtkwave`` launcher on PATH: a Perl script that needs
+``Switch.pm``, which modern macOS no longer ships, so it dies with a Perl
+``@INC`` error. A PATH lookup finds that launcher and calls GTKWave installed.
+Here only a working binary counts, in this order:
+
+* LanEx's own build (``$LANEX_HOME/tools/gtkwave/bin/gtkwave``);
+* a Homebrew ``opt/gtkwave`` binary, for a Mac that still has one from a tap;
 * otherwise the PATH hit, unless it is the legacy Perl launcher.
 
 Off macOS this is the ordinary user-bin lookup.
@@ -19,18 +30,76 @@ Off macOS this is the ordinary user-bin lookup.
 from __future__ import annotations
 
 import os
+import shlex
 import sys
-from typing import Any, Callable, Dict, List, Optional
+from pathlib import Path
+from typing import Any, Dict, List, Optional
 
-FIX_COMMAND = "brew install gtkwave && brew link --overwrite gtkwave"
+# The source LanEx builds. A commit, not a branch: git checks the content
+# against it, so this is a pinned, verified download. Bump it only to a commit
+# whose upstream CI run passed its "Build (macos-arm64)" job.
+GTKWAVE_REPO = "https://github.com/gtkwave/gtkwave.git"
+GTKWAVE_COMMIT = "e40ba7937336824f12f7db870ea36f6f090dd90d"  # 2026-11-03, CI run 41671161593 green
+
+# What upstream's macOS CI installs before ``meson setup`` (plus ninja and
+# pkgconf, which that runner image already has).
+BREW_DEPS = (
+    "meson", "ninja", "pkgconf",
+    "gtk+3", "gtk4", "gtk-mac-integration", "json-glib",
+    "gobject-introspection", "shared-mime-info", "desktop-file-utils", "librsvg",
+)
+
+# Build options: no introspection data, tests, Judy arrays or MIME database
+# update, none of which the viewer needs. Upstream's own .app build turns
+# introspection off the same way.
+MESON_OPTIONS = (
+    "--buildtype=release",
+    "-Dintrospection=false",
+    "-Dtests=false",
+    "-Djudy=disabled",
+    "-Dupdate_mime_database=false",
+)
+
+INSTALL_HINT = ("LanEx builds it for you: click Install on GTKWave in the Tools tab "
+                "(about 5 to 10 minutes the first time).")
 
 BROKEN_MESSAGE = (
     "The GTKWave on this Mac is the old GTKWave app, which no longer runs on "
-    "this version of macOS (it needs a Perl module macOS removed). Install the "
-    f"current one in Terminal with:  {FIX_COMMAND}  (your old app is not deleted)."
+    "this version of macOS (it needs a Perl module macOS removed), and Homebrew "
+    "no longer offers GTKWave. " + INSTALL_HINT + " Your old app is not touched."
 )
 
+NOT_INSTALLED_MESSAGE = "GTKWave is not installed. "
+
 _BREW_PREFIXES = ("/opt/homebrew", "/usr/local")
+
+# Exit codes of the build script, one per step, so a failure names the step.
+_STEP_EXIT = {
+    10: "Installing GTKWave's libraries with Homebrew failed",
+    11: "Downloading the GTKWave source from GitHub failed",
+    12: "The downloaded GTKWave source did not match the pinned commit, so it was not used",
+    13: "Configuring the GTKWave build failed",
+    14: "Compiling GTKWave failed",
+    15: "Installing the built GTKWave failed",
+    16: "The built GTKWave did not start",
+}
+
+
+def install_dir() -> Path:
+    """Where LanEx's own GTKWave build lives."""
+    from . import platform_env
+
+    return platform_env.home() / "tools" / "gtkwave"
+
+
+def source_dir() -> Path:
+    from . import platform_env
+
+    return platform_env.home() / "tools" / "gtkwave-src"
+
+
+def built_binary() -> Path:
+    return install_dir() / "bin" / "gtkwave"
 
 
 def _formula_candidates() -> List[str]:
@@ -70,7 +139,7 @@ def resolve() -> Optional[str]:
     """Path of a usable gtkwave binary, or None."""
     if sys.platform != "darwin":
         return _path_hit()
-    for cand in _formula_candidates():
+    for cand in [str(built_binary()), *_formula_candidates()]:
         if _executable(cand) and not is_legacy_launcher(cand):
             return cand
     hit = _path_hit()
@@ -90,31 +159,96 @@ def status() -> Dict[str, Any]:
             legacy = hit
     msg = ""
     if not path:
-        msg = BROKEN_MESSAGE if legacy else (
-            "GTKWave is not installed. Install it from the Tools tab"
-            + (", or in Terminal with:  brew install gtkwave" if sys.platform == "darwin" else "")
-            + ".")
+        if legacy:
+            msg = BROKEN_MESSAGE
+        elif sys.platform == "darwin":
+            msg = NOT_INSTALLED_MESSAGE + INSTALL_HINT
+        else:
+            msg = NOT_INSTALLED_MESSAGE + "Install it from the Tools tab."
     return {"ready": bool(path), "path": path, "legacy": legacy, "message": msg}
 
 
-def link_conflict(output: str) -> bool:
-    """brew's message when another file already sits where it wants a link."""
-    low = (output or "").lower()
-    return "could not symlink" in low or "brew link --overwrite" in low
+def build_script(brew: str, prefix: Path, src: Path) -> str:
+    """The bash script that builds the pinned GTKWave into *prefix*.
+
+    Every step that can fail exits with its own code (see ``_STEP_EXIT``). The
+    source is fetched by commit and checked against it; a fetch is retried, and
+    a half-downloaded or wrong tree is never built. The previous build stays in
+    place until the new one has compiled."""
+    q = shlex.quote
+    deps = " ".join(q(d) for d in BREW_DEPS)
+    opts = " ".join(q(o) for o in MESON_OPTIONS)
+    new = prefix.parent / (prefix.name + ".new")
+    return "\n".join([
+        "set -u",
+        f'eval "$({q(brew)} shellenv)"',
+        # A Mac with no Command Line Tools has a git shim that pops a dialog.
+        'command -v git >/dev/null 2>&1 || exit 11',
+        'echo "Installing the libraries GTKWave needs with Homebrew (several minutes the first time)"',
+        f"{q(brew)} install {deps} || exit 10",
+        f"mkdir -p {q(str(src.parent))}",
+        f"if [ ! -d {q(str(src))}/.git ]; then rm -rf {q(str(src))}; git init -q {q(str(src))} || exit 11; fi",
+        f'echo "Downloading GTKWave {GTKWAVE_COMMIT[:12]} from GitHub"',
+        "ok=0",
+        "for i in 1 2 3; do",
+        f"  if git -C {q(str(src))} fetch --depth 1 {q(GTKWAVE_REPO)} {q(GTKWAVE_COMMIT)}; then ok=1; break; fi",
+        '  echo "Download failed, trying again ($i of 3)"; sleep $((i * 5))',
+        "done",
+        '[ "$ok" = 1 ] || exit 11',
+        f"git -C {q(str(src))} checkout -q --force --detach FETCH_HEAD || exit 11",
+        f'[ "$(git -C {q(str(src))} rev-parse HEAD)" = {q(GTKWAVE_COMMIT)} ] || exit 12',
+        f"git -C {q(str(src))} clean -q -fdx || exit 11",
+        f"cd {q(str(src))} || exit 11",
+        'echo "Building GTKWave"',
+        f"rm -rf {q(str(new))}",
+        # The prefix is final (it is baked into the binary's library path);
+        # the install goes through a staging copy so a failed build leaves the
+        # previous GTKWave working.
+        f"meson setup build --prefix={q(str(prefix))} {opts} || exit 13",
+        "meson compile -C build || exit 14",
+        f"DESTDIR={q(str(new))} meson install -C build || exit 15",
+        f"staged={q(str(new))}{q(str(prefix))}",
+        '[ -x "$staged/bin/gtkwave" ] || exit 15',
+        f"rm -rf {q(str(prefix))} && mkdir -p {q(str(prefix.parent))} "
+        f'&& mv "$staged" {q(str(prefix))} || exit 15',
+        f"rm -rf {q(str(new))}",
+        f"{q(str(prefix / 'bin' / 'gtkwave'))} --version || exit 16",
+        f"printf '%s\\n' {q(GTKWAVE_COMMIT)} > {q(str(prefix / 'lanex-commit.txt'))}",
+        f'echo "GTKWave installed to {prefix}"',
+    ])
 
 
-def install_formula(run: Callable[[List[str]], Dict[str, Any]], brew: str) -> Dict[str, Any]:
-    """Install the formula and put it ahead of a legacy launcher.
+def failure_reason(rc: Optional[int], log_hint: str = "") -> str:
+    """One plain sentence for a failed build, with the next step."""
+    what = _STEP_EXIT.get(rc or 0, "Building GTKWave failed")
+    nxt = {
+        10: " Check the connection and that Homebrew works (brew doctor), then click Install again.",
+        11: " Check the connection and click Install again; a partial download is never used.",
+        12: " Click Install again; if it keeps happening, report it.",
+    }.get(rc or 0, " Click Install again; if it fails the same way, send the install log.")
+    return what + "." + nxt + (f" {log_hint}" if log_hint else "")
 
-    *run* takes an argv and returns ``{rc, output}``. ``brew link --overwrite``
-    replaces only the conflicting symlink in brew's bin directory; the old
-    ``gtkwave.app`` itself is left alone."""
-    res = run([brew, "install", "gtkwave"])
-    out = "\n".join(res.get("output") or []) if isinstance(res.get("output"), list) \
-        else str(res.get("output") or "")
-    hit = _path_hit()
-    if link_conflict(out) or (hit and is_legacy_launcher(hit)):
-        run([brew, "link", "--overwrite", "gtkwave"])
-    st = status()
-    st["rc"] = res.get("rc")
-    return st
+
+def command_line_tools_present() -> bool:
+    """Apple's Command Line Tools (compiler and git) are installed."""
+    import subprocess
+
+    try:
+        return subprocess.run(["xcode-select", "-p"], capture_output=True,
+                              timeout=10).returncode == 0
+    except Exception:
+        return False
+
+
+def remove_build() -> List[str]:
+    """Delete LanEx's own GTKWave build and source (never Homebrew's libraries,
+    which other programs may use, and never the user's old app). Returns the
+    paths removed."""
+    import shutil
+
+    removed = []
+    for d in (install_dir(), source_dir(), install_dir().parent / "gtkwave.new"):
+        if d.exists():
+            shutil.rmtree(d, ignore_errors=True)
+            removed.append(str(d))
+    return removed

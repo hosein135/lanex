@@ -257,7 +257,8 @@ EDA_TOOLS: List[Dict[str, Any]] = [
         "version_flag": ["--version"],
         "install": {
             "linux": "apt:gtkwave",
-            "darwin": "brew:gtkwave",
+            # Homebrew dropped GTKWave; LanEx builds the pinned upstream source.
+            "darwin": "LanEx builds it with Homebrew's GTK (one click)",
             "windows": "WSL2 recommended",
         },
         "what": "Waveform viewer for the RTL IDE's simulations — the 'Open in "

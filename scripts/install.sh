@@ -333,30 +333,11 @@ brew_stage() {
             brew install python@3.12 || brew install python || warn "brew python install failed."
         fi
         command -v pipx >/dev/null 2>&1 || brew install pipx || warn "brew pipx failed — will fall back to pip/venv."
-        # gtkwave: homebrew-core gained the FORMULA in 2024. The old cask's
-        # launcher is a Perl script that needs Switch.pm, gone from modern
-        # macOS, so a `gtkwave` on PATH does not mean a working one: the
-        # formula is what counts (same rule as lanex/controller/gtkwave_mac.py).
-        if ! brew list --formula gtkwave >/dev/null 2>&1; then
-            # brew exits non-zero when only its link step lost to the old
-            # cask's file; the formula is installed then, and is linked below.
-            brew install gtkwave || brew list --formula gtkwave >/dev/null 2>&1 \
-                || warn "gtkwave failed to install — run 'brew update && brew install gtkwave' later (the RTL IDE's 'Open in GTKWave' needs it)."
-        fi
-        if gtkwave_is_legacy; then
-            # The old cask's link holds bin/gtkwave: replace only that link,
-            # the old gtkwave.app stays where it is.
-            note "The gtkwave on PATH is the old GTKWave app, which no longer runs on this macOS; linking the Homebrew one in its place."
-            brew link --overwrite gtkwave \
-                || warn "Could not link the Homebrew gtkwave over the old one. LanEx still uses the Homebrew copy; for your own shell run: brew link --overwrite gtkwave"
-        fi
+        # GTKWave: Homebrew ships it in no form any more (no formula; the old
+        # cask was deleted), so no brew command here. When GTKWave is chosen,
+        # the finalizer runs LanEx's own installer, which builds the pinned
+        # upstream source with Homebrew's GTK (lanex/controller/gtkwave_mac.py).
     fi
-}
-
-gtkwave_is_legacy() {  # the legacy cask's Perl launcher is first on PATH
-    local p
-    p="$(command -v gtkwave 2>/dev/null)" || return 1
-    head -n 1 "$p" 2>/dev/null | grep -q perl
 }
 
 system_deps() {
@@ -897,7 +878,9 @@ est_compute() {
         case "$w" in
             verilator) dl=$((dl+25)); disk=$((disk+120)) ;;
             iverilog)  dl=$((dl+4));  disk=$((disk+12)) ;;
-            gtkwave)   dl=$((dl+6));  disk=$((disk+25)) ;;
+            # macOS builds GTKWave: Homebrew's GTK 3/4, meson and their libraries.
+            gtkwave)   if [ "$OS" = macos ]; then dl=$((dl+250)); disk=$((disk+900))
+                       else dl=$((dl+6)); disk=$((disk+25)); fi ;;
             graphviz)  dl=$((dl+8));  disk=$((disk+35)) ;;
             gds3d)     dl=$((dl+230)); disk=$((disk+800)) ;;
         esac
@@ -1962,7 +1945,11 @@ custom_build() {
     c_add g "" "Tools ${G_DOT} flow and visualization" "" ""
     c_add c image "Chip design toolchain (matched LibreLane image)" "1.5 GB" "Yosys, OpenROAD, Magic, KLayout, Netgen and the rest of LibreLane, in the exact image this LanEx is tested with (pinned by digest)."
     c_add c verilator "Verilator" "25 MB" "Fast Verilog simulation and linting."
-    c_add c iverilog "Icarus Verilog & GTKWave" "10 MB" "Event-driven simulation and the waveform viewer."
+    if [ "$OS" = macos ]; then  # GTKWave is built on a Mac: Homebrew's GTK plus a compile
+        c_add c iverilog "Icarus Verilog & GTKWave" "900 MB" "Event-driven simulation and the waveform viewer. On a Mac LanEx builds GTKWave (about 10 minutes)."
+    else
+        c_add c iverilog "Icarus Verilog & GTKWave" "10 MB" "Event-driven simulation and the waveform viewer."
+    fi
     c_add c graphviz "Graphviz" "8 MB" "Draws the flow and report diagrams."
     c_add c gds3d "GDS3D" "230 MB" "3D layout viewer; built from its pinned source commit (needs a compiler, which is installed for it)."
     c_add g "" "Process design kits ${G_DOT} not sure? start with sky130A" "" ""
