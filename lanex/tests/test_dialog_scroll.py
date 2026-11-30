@@ -78,10 +78,19 @@ def test_long_dialog_body_scrolls_and_close_stays_visible(tmp_path: Path) -> Non
     page = tmp_path / "dlg.html"
     page.write_text(_HARNESS.format(styles=(_STATIC / "styles.css").as_uri(),
                                     features=(_STATIC / "features.css").as_uri()))
-    out = subprocess.run(
-        [browser, "--headless", "--disable-gpu", "--no-sandbox",
-         "--window-size=1280,800", "--dump-dom", page.as_uri()],
-        capture_output=True, text=True, timeout=60)
+    argv = [browser, "--headless", "--disable-gpu", "--no-sandbox",
+            "--window-size=1280,800", "--dump-dom", page.as_uri()]
+    # Headless Chromium on a shared CI runner very occasionally never exits
+    # (main went red on 16 Nov for exactly this, with no CSS change). One
+    # retry separates that hang from a real layout failure, which fails the
+    # assertions below on every attempt.
+    for attempt in (1, 2):
+        try:
+            out = subprocess.run(argv, capture_output=True, text=True, timeout=90)
+            break
+        except subprocess.TimeoutExpired:
+            if attempt == 2:
+                raise
     m = re.search(r"<title>(\{.*?\})</title>", out.stdout)
     assert m, f"harness produced no measurement: {out.stdout[:300]!r}"
     r = json.loads(m.group(1).replace("&amp;", "&"))

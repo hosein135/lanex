@@ -18,6 +18,7 @@ Reads GITHUB_STEP_SUMMARY from the env (falls back to stdout). Stdlib only.
 """
 from __future__ import annotations
 
+import ast
 import os
 import sys
 import xml.etree.ElementTree as ET
@@ -26,7 +27,9 @@ from pathlib import Path
 from typing import Dict, List, Tuple
 
 # What each test file protects — the "implication" column. A file not listed
-# gets the generic regression note (still counted, never hidden).
+# falls back to the first sentence of its own module docstring, then to the
+# generic regression note (still counted, never hidden). A missing row is
+# never a CI failure: it only makes the table less specific.
 IMPLICATIONS: Dict[str, str] = {
     "test_local_time": "Run names and times match the Windows clock, not the WSL distro's UTC.",
     "test_run_verdict": "Every tab reads one verdict from Verify's logic: running, stopped, warning and failed runs are never shown as clean, and pinning a run never reorders the list.",
@@ -158,6 +161,29 @@ IMPLICATIONS: Dict[str, str] = {
 
 _GENERIC = "Regression lock for a previously-fixed issue — keeps it from coming back."
 
+_TESTS_DIR = Path(__file__).resolve().parents[2] / "lanex" / "tests"
+
+
+def implication(key: str) -> str:
+    """The implication row for a test file: its IMPLICATIONS entry, else the
+    first sentence of its module docstring, else the generic note."""
+    if key in IMPLICATIONS:
+        return IMPLICATIONS[key]
+    src = _TESTS_DIR / f"{key}.py"
+    try:
+        doc = ast.get_docstring(ast.parse(src.read_text(encoding="utf-8"))) or ""
+    except (OSError, SyntaxError, ValueError):
+        doc = ""
+    first = " ".join(doc.strip().split("\n\n")[0].split())
+    if not first:
+        return _GENERIC
+    end = first.find(". ")
+    if end != -1:
+        first = first[:end + 1]
+    if len(first) > 200:
+        first = first[:197] + "…"
+    return first.replace("|", "\\|")
+
 
 def _file_key(testcase: ET.Element) -> str:
     """Best-effort test-file basename for a <testcase> (e.g. 'test_goldens')."""
@@ -234,7 +260,7 @@ def render(xml_path: Path, title: str) -> str:
         else:
             res = "– skip"
         n = p + f + s
-        why = IMPLICATIONS.get(key, _GENERIC)
+        why = implication(key)
         lines.append(f"| `{key}` | {res} | {n} | {why} |")
     lines.append("")
     # A red group in the table says WHERE; this says exactly WHICH test and
@@ -243,8 +269,8 @@ def render(xml_path: Path, title: str) -> str:
         lines += ["### ✗ Failing tests", "",
                   "| Test | Failure |", "|---|---|"]
         for key, name, msg in failures:
-            impl = IMPLICATIONS.get(key)
-            impl_note = f"<br><sub>At stake: {impl}</sub>" if impl else ""
+            impl = implication(key)
+            impl_note = f"<br><sub>At stake: {impl}</sub>" if impl != _GENERIC else ""
             lines.append(f"| `{key}::{name}` | {msg or 'see the job log'}{impl_note} |")
         lines.append("")
     if skips:
