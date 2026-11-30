@@ -31,7 +31,7 @@ in a Windows terminal to see the name).
 
 ## The four launcher rules (do not improvise here)
 
-WSLg — the bridge that lets Linux GUI tools (KLayout, GDS3D, GTKWave, the
+WSLg — the bridge that lets Linux GUI tools (KLayout, GTKWave, the
 OpenROAD GUI) draw on your Windows desktop — is fragile about how it is started.
 Get any of these wrong and the viewers open blank windows, freeze, or come up
 titled `[WARN: COPY MODE]`, which looks exactly like a LanEx bug and isn't:

@@ -14,7 +14,7 @@
 """The Layout tab's engine (controller/layoutview.py).
 
 Pure parts (stage picking, layer naming, marker databases, terminal commands,
-the GDS3D process file) always run. The KLayout round trip (open, render,
+the layer-stack file) always run. The KLayout round trip (open, render,
 probe, instances, 3D mesh) runs where the ``klayout`` package is installed,
 which is everywhere LibreLane is.
 """
@@ -162,8 +162,7 @@ def test_gds3d_stack_parses_heights_in_um(tmp_path, monkeypatch):
                   "LayerStart: Metal 1\nLayer: 68\nDatatype: 20\nHeight: 1376.1\nThickness: 360.0\n"
                   "Red: 1\nGreen: 0.5\nBlue: 0\nMetal: 1\nShow: 1\nLayerEnd\n"
                   "LayerStart: Hidden\nLayer: 1\nDatatype: 0\nHeight: 0\nThickness: 10\nShow: 0\nLayerEnd\n")
-    import lanex.controller.desktop as desktop
-    monkeypatch.setattr(desktop, "gds3d_process_file", lambda pdk: str(tf))
+    monkeypatch.setattr(lv, "stack_file", lambda pdk: str(tf))
     stack, path = lv._gds3d_stack("sky130A")
     assert path == str(tf)
     assert set(stack) == {"68/20"}          # substrate and hidden layers are left out
@@ -242,7 +241,7 @@ def test_mesh_too_big_keeps_the_top_of_the_stack(tmp_path, monkeypatch):
 
     full = head(lv.mesh(info["sid"], None, None))
     if not full["stack"].startswith("gds3d:"):
-        pytest.skip("no sky130 GDS3D process file here")
+        pytest.skip("no sky130 layer-stack file here")
     assert {L["name"] for L in full["layers"]} == {"met1", "met2"} and full["dropped"] == []
 
     monkeypatch.setattr(lv, "_MAX_3D_PRIMS", 20)

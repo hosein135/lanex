@@ -132,7 +132,7 @@ def test_run_argv_passwordless_sudo_streams_even_with_tty(monkeypatch) -> None:
     monkeypatch.setattr(installer.subprocess, "Popen", fake_popen)
     monkeypatch.setattr(installer.threading, "Timer", FakeTimer)
     argv = ["sudo", "apt-get", "install", "-y", "libgl1-mesa-dev"]
-    res = installer._run_argv(argv, label="gds3d deps", key="gds3d")
+    res = installer._run_argv(argv, label="gl deps", key="gl-runtime")
     assert res.get("ok") is True
     assert started and started[0][0] == argv
     assert started[0][1]["stdout"] is installer.subprocess.PIPE

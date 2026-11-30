@@ -10,7 +10,7 @@
 //     find (pins, labels, cell types) and checks (DRC / XOR markers on the
 //     layout, as Calibre RVE cross-probes into the layout);
 //   * click anything to see what it is, in plain words;
-//   * the desktop viewers (KLayout, OpenROAD GUI, Magic, GDS3D) one click away,
+//   * the desktop viewers (KLayout, OpenROAD GUI, Magic) one click away,
 //     each saying what it is for, plus the exact terminal commands.
 //   * the analysis on the chip (audit 6b, 6c, 6a): net names on click, net
 //     search and highlight, the key of what each colour is, OpenROAD's
@@ -2221,7 +2221,7 @@ function toggle3d(on) {
       inset: () => { const c = $("lx-corner"); return c && !$("lx-3dctl").hidden ? c.offsetWidth + 24 : 0; },
     });
     if (!S.three.ok) {
-      toast.show("This browser can't draw WebGL, so the 3D view isn't available. GDS3D (below) shows the stack in 3D.", "warn");
+      toast.show("This browser can't draw WebGL, so the 3D view isn't available here.", "warn");
       S.three.destroy(); S.three = null;
       return;
     }
@@ -2454,15 +2454,21 @@ const DESK = [
   { key: "klayout", name: "KLayout", for: "Inspect and measure", what: "The standard GDS viewer: every layer, rulers, cross-sections, and the DRC marker browser with this run's reports loaded." },
   { key: "openroad", name: "OpenROAD GUI", for: "Timing and congestion", what: "The place-and-route database: critical timing paths drawn on the chip, placement and routing heat maps, the clock tree." },
   { key: "magic", name: "Magic", for: "Edit transistors", what: "Edit the layout at transistor level with design rules checked as you draw, and extract a SPICE netlist." },
-  { key: "gds3d", name: "GDS3D", for: "See it in 3D", what: "Fly through the real layer stack in 3D: metals, vias and devices at their true heights." },
 ];
+
+// The viewer "Open in" remembers. A key no longer in DESK (gds3d, which an
+// older version saved) falls back to KLayout.
+function lastTool() {
+  const t = pref("tool", "klayout");
+  return DESK.some((d) => d.key === t) ? t : "klayout";
+}
 
 let _routes = null;
 async function renderDesk() {
   const host = $("lx-desk");
   if (!host) return;
   try { _routes = await toolRoutes(); } catch (_e) { _routes = {}; }
-  const last = pref("tool", "klayout");
+  const last = lastTool();
   host.innerHTML = DESK.map((t) => {
     const r = _routes[t.key] || { where: "install" };
     const status = { container: "Ready · runs in the LanEx container", host: "Ready · installed on this machine",
@@ -2479,14 +2485,14 @@ async function renderDesk() {
 }
 
 function paintOpenMain() {
-  const last = pref("tool", "klayout");
+  const last = lastTool();
   const t = DESK.find((d) => d.key === last) || DESK[0];
   const lbl = $("lx-open-label");
   if (lbl) lbl.textContent = "Open in " + t.name;
   const main = $("lx-open-main");
   if (main && S.info) main.title = "Open " + openWhat(t.key) + " in " + t.name;
   const menu = $("lx-open-menu");
-  const ICON = { klayout: "layers", openroad: "cpu", magic: "beaker", gds3d: "cube" };
+  const ICON = { klayout: "layers", openroad: "cpu", magic: "beaker" };
   if (menu) menu.innerHTML = DESK.map((d) => {
     const r = (_routes || {})[d.key] || { where: "install" };
     return menuItemHtml({ ic: ICON[d.key] || "popout", title: d.name, attrs: "data-open='" + d.key + "'",
@@ -2496,7 +2502,7 @@ function paintOpenMain() {
 
 // The viewers open the stage on screen: OpenROAD its database, KLayout and
 // Magic its DEF (through a startup script that loads the LEFs first) or the
-// GDS file shown. GDS3D is GDS-only, so it always gets the final GDS.
+// GDS file shown.
 function stagePath(tool, { quiet = false } = {}) {
   if (!S.source || S.source === "final" || !S.src) return undefined;
   if (S.source.startsWith("final:")) {
@@ -2521,7 +2527,7 @@ function openWhat(tool) {
   const p = stagePath(tool, { quiet: true });
   const st = S.src && (S.src.stages || []).find((s) => s.source === S.source);
   const name = st ? st.label : S.source;
-  if (!p) return tool === "gds3d" || !S.source || S.source === "final" ? "the final GDS" : tool === "openroad" ? "the final database" : "the final GDS";
+  if (!p) return !S.source || S.source === "final" ? "the final GDS" : tool === "openroad" ? "the final database" : "the final GDS";
   if (/\.def$/i.test(p)) return "the " + name + " stage (DEF, cells as outlines)";
   if (/\.odb$/i.test(p)) return "the " + name + " stage's database";
   return p.split("/").pop();
@@ -2767,7 +2773,7 @@ function wireOnce() {
   });
   // desktop viewers
   $("lx-desk").addEventListener("click", (e) => { const b = e.target.closest("[data-desk]"); if (b) openTool(b.dataset.desk); });
-  $("lx-open-main").addEventListener("click", () => openTool(pref("tool", "klayout")));
+  $("lx-open-main").addEventListener("click", () => openTool(lastTool()));
   lxMenu("lx-open-pick", "lx-open-menu", (b) => openTool(b.dataset.open), () => paintOpenMain());
   lxMenu("lx-save", "lx-save-menu", (b) => saveImage(b.dataset.save));
   lxMenu("lx-cmd", "lx-cmd-menu", (b) => { if (b.dataset.copy) copy(b.dataset.copy); }, fillCommands);

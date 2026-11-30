@@ -13,7 +13,7 @@
 # limitations under the License.
 """Layout and 3D on every PDK LanEx supports: sky130, gf180mcu, ihp-sg13g2.
 
-* the GDS3D process file lookup (LanEx's bundled files, exact name first);
+* the layer-stack file lookup (LanEx's bundled files, exact name first);
 * the bundled files themselves (real, ordered heights; gf180 top metal per
   variant; IHP Activ on 1/0);
 * .lyp parsing for gf180mcu, whose layer names live only in the source;
@@ -29,7 +29,7 @@ from pathlib import Path
 
 import pytest
 
-from lanex.controller import container_tools, desktop, platform_env
+from lanex.controller import container_tools, platform_env
 from lanex.controller import layoutview as lv
 
 REPO = Path(__file__).resolve().parents[2]
@@ -37,13 +37,13 @@ REPO = Path(__file__).resolve().parents[2]
 
 @pytest.fixture
 def no_gds3d_install(tmp_path, monkeypatch):
-    """A home with no GDS3D checkout and no gds3d binary: only bundled files."""
+    """A home that still has an older LanEx's GDS3D techfiles folder: it is
+    never read, only LanEx's bundled stack files count."""
     monkeypatch.setenv("LANEX_HOME", str(tmp_path))
-    monkeypatch.setattr(platform_env, "resolve_user_bin", lambda *a, **k: None)
     return tmp_path / "tools" / "GDS3D" / "techfiles"
 
 
-# ----------------------------------------------------------------- techfile lookup
+# ----------------------------------------------------------------- stack file lookup
 @pytest.mark.parametrize("pdk,expect", [
     ("sky130A", "sky130A.txt"),
     ("sky130B", "sky130B.txt"),
@@ -55,65 +55,32 @@ def no_gds3d_install(tmp_path, monkeypatch):
     ("sg13g2", "ihp-sg13g2.txt"),          # bare variant name -> the family's file
     ("gf180mcu", "gf180mcuD.txt"),         # family with no variant -> LanEx's target
 ])
-def test_bundled_process_file_for_each_pdk(no_gds3d_install, pdk, expect):
-    got = desktop.gds3d_process_file(pdk)
+def test_bundled_stack_file_for_each_pdk(no_gds3d_install, pdk, expect):
+    got = lv.stack_file(pdk)
     assert got and Path(got).name == expect
-    assert Path(got).parent == desktop.BUNDLED_GDS3D_DIR
+    assert Path(got).parent == lv.BUNDLED_STACK_DIR
 
 
-def test_unknown_pdk_has_no_process_file(no_gds3d_install):
-    assert desktop.gds3d_process_file("someotherpdk") is None
-    assert desktop.gds3d_process_file(None) is None
+def test_unknown_pdk_has_no_stack_file(no_gds3d_install):
+    assert lv.stack_file("someotherpdk") is None
+    assert lv.stack_file(None) is None
 
 
-def test_exact_name_beats_family_and_upstream_files(no_gds3d_install):
+def test_a_leftover_gds3d_folder_is_not_read(no_gds3d_install):
+    # GDS3D was dropped (2026-12-01). Files an older install left in its
+    # techfiles folder never replace, or add to, LanEx's own stacks.
     tf = no_gds3d_install
     tf.mkdir(parents=True)
-    # GDS3D's upstream set: a family-token match must never beat LanEx's exact file.
-    for name in ("sky130.txt", "sg13g2.txt", "example.txt"):
+    for name in ("sky130.txt", "sg13g2.txt", "gf180mcuD.txt", "mypdk.txt"):
         (tf / name).write_text("# upstream\n", encoding="utf-8")
-    assert Path(desktop.gds3d_process_file("ihp-sg13g2")).parent == desktop.BUNDLED_GDS3D_DIR
-    assert Path(desktop.gds3d_process_file("sky130A")).name == "sky130A.txt"
-    # Bundled files are searched first, so even an exact-named file in GDS3D's
-    # folder doesn't replace LanEx's checked stack...
-    (tf / "gf180mcuD.txt").write_text("# other\n", encoding="utf-8")
-    assert Path(desktop.gds3d_process_file("gf180mcuD")).parent == desktop.BUNDLED_GDS3D_DIR
-    # ...but a PDK LanEx has no file for is found there by its exact name.
-    (tf / "mypdk.txt").write_text("# mine\n", encoding="utf-8")
-    assert Path(desktop.gds3d_process_file("mypdk")).parent == tf
-
-
-def test_family_token_still_finds_a_user_file_for_other_pdks(no_gds3d_install):
-    tf = no_gds3d_install
-    tf.mkdir(parents=True)
-    (tf / "mypdk_x.txt").write_text("# x\n", encoding="utf-8")
-    (tf / "mypdk_longer_name.txt").write_text("# y\n", encoding="utf-8")
-    assert Path(desktop.gds3d_process_file("mypdk")).name == "mypdk_x.txt"
-
-
-def test_launch_uses_the_bundled_file_for_gf180(no_gds3d_install, tmp_path, monkeypatch):
-    gds = tmp_path / "top.gds"
-    gds.write_bytes(b"\0")
-    seen = {}
-
-    class _P:
-        pid = 1
-
-    monkeypatch.setattr(desktop, "_resolve_bin", lambda spec: "/usr/bin/gds3d")
-    monkeypatch.setattr(platform_env, "host_display_available", lambda: True)
-    monkeypatch.setattr(platform_env, "mesa_dri_present", lambda: True)
-    monkeypatch.setattr(platform_env, "x11_fixed_fonts_present", lambda: True)
-    monkeypatch.setattr(desktop.subprocess, "Popen", lambda argv, **kw: seen.setdefault("argv", argv) and _P())
-    from lanex.controller import activity
-    monkeypatch.setattr(activity, "track_viewer", lambda *a, **k: None)
-    res = desktop.open_in_tool("gds3d", gds, pdk="gf180mcuD")
-    assert res["ok"], res
-    assert seen["argv"][:3] == ["/usr/bin/gds3d", "-p", str(desktop.BUNDLED_GDS3D_DIR / "gf180mcuD.txt")]
+    assert Path(lv.stack_file("ihp-sg13g2")).parent == lv.BUNDLED_STACK_DIR
+    assert Path(lv.stack_file("gf180mcuD")).parent == lv.BUNDLED_STACK_DIR
+    assert lv.stack_file("mypdk") is None
 
 
 # ----------------------------------------------------------------- bundled files
 def _stack(name):
-    path = str(desktop.BUNDLED_GDS3D_DIR / name)
+    path = str(lv.BUNDLED_STACK_DIR / name)
     stack, got = lv._parse_gds3d(path)
     assert got == path
     return stack
@@ -126,7 +93,7 @@ def _ordered(stack, keys):
 
 
 def test_every_bundled_file_parses_with_real_heights():
-    files = sorted(desktop.BUNDLED_GDS3D_DIR.glob("*.txt"))
+    files = sorted(lv.BUNDLED_STACK_DIR.glob("*.txt"))
     assert {f.stem for f in files} >= {"sky130A", "sky130B", "gf180mcuA", "gf180mcuB", "gf180mcuC",
                                         "gf180mcuD", "ihp-sg13g2"}
     for f in files:

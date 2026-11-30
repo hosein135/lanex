@@ -6,7 +6,7 @@
 #
 #      http://www.apache.org/licenses/LICENSE-2.0
 """One manifest for the app's own downloads (audit plan 5b): lanex/data/downloads.json
-pins the LibreLane image by digest, GDS3D by commit and every PDK file by SHA-256,
+pins the LibreLane image by digest and every PDK file by SHA-256,
 and stays in step with what Windows Setup pins."""
 from __future__ import annotations
 
@@ -34,11 +34,12 @@ def test_pdk_pins_match_windows_setup():
             assert re.fullmatch(r"[0-9a-f]{64}", a["sha256"]), a
 
 
-def test_gds3d_commit_matches_the_release_build():
+def test_no_gds3d_pin_any_more():
+    # GDS3D was dropped (2026-12-01): nothing downloads or builds it, so
+    # neither the app's manifest nor the Windows build pins a commit.
+    assert "gds3d" not in _m()
     build = (REPO / "scripts" / "build_windows_release.py").read_text(encoding="utf-8")
-    commit = _m()["gds3d"]["commit"]
-    assert re.fullmatch(r"[0-9a-f]{40}", commit)
-    assert f"Gds3dCommit = '{commit}'" in build
+    assert "Gds3dCommit" not in build
 
 
 def test_image_digest_matches_the_known_table():
@@ -62,4 +63,3 @@ def test_no_downloaded_install_scripts_in_the_app():
     src = (REPO / "lanex" / "controller" / "installer.py").read_text(encoding="utf-8")
     code = [ln for ln in src.splitlines() if not ln.strip().startswith("#")]
     assert not [ln for ln in code if "get.docker.com" in ln]
-    assert '"gds3d"' in MANIFEST.read_text(encoding="utf-8")

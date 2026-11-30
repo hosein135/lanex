@@ -185,7 +185,6 @@ def main() -> int:
             RootfsSizeBytes = {ROOTFS_SIZE_BYTES}
             ImageReference = 'ghcr.io/librelane/librelane:3.0.4'
             ImageDigest = 'sha256:eab07a50fa9ae481f631d904bd9fbaa99752c587fdbddb7c8cf2ac04208eecd9'
-            Gds3dCommit = 'dc6d965225c9f5ed2a6faefb7ea30665429060fe'
         }}
         & windows/setup/setup.ps1 @params | Out-Null
         """

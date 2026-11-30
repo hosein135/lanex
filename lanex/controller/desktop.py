@@ -11,10 +11,10 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Launch a desktop EDA tool on a run artifact ("Open in KLayout/Magic/GDS3D").
+"""Launch a desktop EDA tool on a run artifact ("Open in KLayout/Magic").
 
-Real layout/3D viewing is done by the user's own desktop tools — KLayout (2D),
-GDS3D (3D physical-layer render), Magic, OpenROAD GUI — not in the browser. This
+The Layout tab draws the chip in the browser, in 2D and 3D; the full desktop
+tools (KLayout, Magic, OpenROAD GUI) are one click away from it. This
 opens the run's GDS in one of those, as a **detached host subprocess**. Like the
 reveal-in-file-manager feature, it only makes sense when the browser and the
 server run on the same machine (the normal localhost cockpit). Best-effort and
@@ -36,10 +36,6 @@ from typing import Any, Dict, List, Optional
 # that make the layer stack render correctly.
 _TOOLS: Dict[str, Dict[str, Any]] = {
     "klayout": {"label": "KLayout", "kind": "2D", "bin": "klayout", "alts": []},
-    # GDS3D's Makefile emits the binary as ``GDS3D`` (capital); some installs ship
-    # it lowercase. Look for both — on case-sensitive Linux a single spelling
-    # silently reports "not installed".
-    "gds3d":   {"label": "GDS3D",   "kind": "3D", "bin": "gds3d", "alts": ["GDS3D"]},
     "magic":   {"label": "Magic",   "kind": "2D", "bin": "magic", "alts": []},
     # GTKWave opens the RTL IDE's simulation dumps (VCD/FST), not layouts. It
     # is resolved through gtkwave_mac: on macOS the legacy cask's Perl launcher
@@ -48,7 +44,7 @@ _TOOLS: Dict[str, Dict[str, Any]] = {
     "gtkwave": {"label": "GTKWave", "kind": "wave", "bin": "gtkwave", "alts": []},
     # NOTE: OpenROAD's GUI loads an ODB via a script, not a GDS on argv, so we do
     # NOT offer an "open this GDS in OpenROAD" launch — it would just open an
-    # empty GUI. Use KLayout/Magic for layout, GDS3D for the 3D stack.
+    # empty GUI. Use KLayout/Magic for layout, the Layout tab for the 3D stack.
 }
 
 
@@ -58,7 +54,7 @@ def _resolve_bin(spec: Dict[str, Any]) -> Optional[str]:
     Uses ``resolve_user_bin``: ``usable_which`` first (so a Windows ``*.exe`` on
     the WSL ``/mnt/c`` PATH never shadows the real Linux viewer), then the user
     install dirs (``~/.local/bin`` etc.) so a tool a one-click install placed off
-    ``$PATH`` — e.g. the GDS3D source build → ``~/.local/bin/gds3d`` — is still
+    ``$PATH`` — e.g. a user install in ``~/.local/bin`` — is still
     found and reported installed."""
     from . import platform_env
     if spec["bin"] == "gtkwave":
@@ -76,77 +72,6 @@ def available_tools() -> List[Dict[str, Any]]:
             "available": bool(_resolve_bin(spec)),
         })
     return out
-
-
-# LanEx's own process files, written from each PDK's data (see their headers):
-# GDS3D's upstream set has no gf180mcu file at all and puts sg13g2's Activ on
-# the wrong layer, so these are searched before the ones a GDS3D install brings.
-BUNDLED_GDS3D_DIR = Path(__file__).resolve().parent.parent / "data" / "gds3d"
-
-# A variant with no file of its own (and no family-level file) uses the
-# variant LanEx targets for that family.
-_GDS3D_DEFAULT_VARIANT = {"sky130": "sky130A", "gf180mcu": "gf180mcuD", "ihp-sg13g2": "ihp-sg13g2"}
-
-
-def _gds3d_techfile_dirs() -> List[Path]:
-    """Directories that may hold GDS3D process/tech files (the ``-p`` argument),
-    LanEx's bundled set first."""
-    dirs: List[Path] = [BUNDLED_GDS3D_DIR]
-    from . import platform_env
-    home = platform_env.home()
-    dirs.append(home / "tools" / "GDS3D" / "techfiles")
-    found = platform_env.resolve_user_bin("gds3d", ["GDS3D"])
-    if found:
-        bp = Path(found).resolve().parent
-        dirs += [bp / "techfiles", bp.parent / "techfiles",
-                 bp.parent / "share" / "gds3d" / "techfiles"]
-    seen: set = set()
-    out: List[Path] = []
-    for d in dirs:
-        if str(d) not in seen and d.is_dir():
-            seen.add(str(d))
-            out.append(d)
-    return out
-
-
-def gds3d_process_file(pdk: Optional[str]) -> Optional[str]:
-    """Locate a GDS3D process/tech file matching *pdk*.
-
-    GDS3D **requires** a process file (``-p``) describing the layer stack — a bare
-    ``gds3d -i x.gds`` opens nothing. LanEx bundles one per supported PDK variant
-    (``lanex/data/gds3d``); GDS3D's own ``techfiles/`` dir and anything the user
-    dropped there are searched after it. Most specific match first, each across
-    every directory in that order: the exact PDK name, then the family name,
-    then the variant LanEx targets for that family, then any file whose name
-    holds the family token (shortest stem wins, so sky130.txt beats
-    sky130_s10.txt). So GDS3D's family-level upstream files (sky130.txt,
-    sg13g2.txt) never replace LanEx's per-variant ones. Returns None when the
-    PDK has no file anywhere, so the caller can give honest guidance instead
-    of a dud launch."""
-    if not pdk:
-        return None
-    p = pdk.lower()
-    try:
-        from . import installer
-        family = installer._pdk_family(pdk).lower()
-    except Exception:
-        family = p
-    if p.startswith("sky130"):
-        token = "sky130"
-    elif p.startswith("gf180"):
-        token = "gf180"
-    elif "sg13g2" in p:
-        token = "sg13g2"
-    else:
-        token = p
-    files = [f for d in _gds3d_techfile_dirs() for f in sorted(d.glob("*.txt"))]
-    for want in dict.fromkeys((p, family, _GDS3D_DEFAULT_VARIANT.get(family, p).lower())):
-        hit = next((f for f in files if f.stem.lower() == want), None)
-        if hit is not None:
-            return str(hit)
-    cands = [f for f in files if token in f.stem.lower()]
-    cands.sort(key=lambda f: len(f.stem))   # stable: bundled dir first on ties
-    return str(cands[0]) if cands else None
 
 
 def find_klayout_lyp(libs_tech: Path, pdk: str) -> Optional[Path]:
@@ -351,7 +276,7 @@ def _build_argv(tool: str, binary: str, f: str, tech: Dict[str, Any], use_tech: 
     so layers render (a bare ``magic <gds>`` falls back to the 'minimum' tech and
     shows nothing). *use_tech* False = the tool's default view (lets the user pick
     e.g. KLayout's plain colours vs the PDK layer-properties). *binary* is the
-    resolved executable (e.g. ``gds3d`` may actually be ``GDS3D``)."""
+    resolved executable (its name or one of its alternates)."""
     if tool == "magic":
         # The display-scaling startup file already sources the PDK magicrc.
         if tech.get("magic_startup"):
@@ -372,13 +297,6 @@ def _build_argv(tool: str, binary: str, f: str, tech: Dict[str, Any], use_tech: 
         for db in tech.get("marker_dbs") or []:
             argv += ["-m", str(db)]
         return argv
-    if tool == "gds3d":
-        # GDS3D REQUIRES a process file (-p) describing the layer stack; without it
-        # it opens nothing. The caller resolves it into tech["gds3d_process"].
-        proc = tech.get("gds3d_process")
-        if proc:
-            return [binary, "-p", proc, "-i", f]
-        return [binary, "-i", f]   # last resort (will likely fail; caller warns)
     if tool == "gtkwave":
         # A bare `gtkwave dump.vcd` opens an EMPTY wave pane (GTKWave never
         # auto-adds signals). The caller pre-generates a .gtkw save file
@@ -436,7 +354,7 @@ def open_in_tool(tool: str, file_path: str | Path, *,
     # is one of those drivers) and the tool hangs or opens a blank window with
     # no error. Detect it, auto-install through the usual escalation, and only
     # fail (honestly, with the exact commands) when we genuinely can't.
-    if sys.platform.startswith("linux") and tool in ("gds3d", "klayout"):
+    if sys.platform.startswith("linux") and tool == "klayout":
         try:
             from . import installer, platform_env
             if platform_env.mesa_dri_present() is False:
@@ -456,41 +374,6 @@ def open_in_tool(tool: str, file_path: str | Path, *,
     # open, never blocks the launch.
     if tool == "gtkwave" and save_file:
         tech["gtkw_save"] = save_file
-    if tool == "gds3d":
-        # GDS3D can't render without a process/tech file. Find one for the PDK; if
-        # none exists, fail with honest guidance rather than launching a dud that
-        # opens an empty window or exits immediately.
-        proc = gds3d_process_file(pdk)
-        if not proc:
-            return {"ok": False, "need": "gds3d-techfile",
-                    "error": "GDS3D needs a process/tech file (the layer stack) to render"
-                             + (f" {pdk}" if pdk else "") + ", and none was found. LanEx "
-                             "brings its own for sky130, gf180mcu and ihp-sg13g2; for another "
-                             "PDK, drop a matching <pdk>.txt into "
-                             "~/.lanex/tools/GDS3D/techfiles/, then retry."}
-        tech["gds3d_process"] = proc
-        # GDS3D segfaults the instant its window opens if the legacy X11
-        # ``-misc-fixed-`` fonts are missing (it dereferences a NULL font). A
-        # fresh WSL/Ubuntu ships none, and they can also be removed later. Rather
-        # than make the user discover + run the apt command, auto-install them
-        # here (same escalation as every other install: passwordless sudo, else a
-        # one-time terminal/pkexec password). Only fall back to guidance if we
-        # genuinely can't install them.
-        try:
-            from . import platform_env
-            if platform_env.x11_fixed_fonts_present() is False:
-                from . import installer
-                fres = installer.ensure_x11_fixed_fonts()
-                if not fres.get("ok"):
-                    return {"ok": False, "need": "x11-fonts",
-                            "error": "GDS3D needs the legacy X11 fonts to draw its menus, and they're "
-                                     "missing — without them it crashes (segfault) the moment it opens. "
-                                     "Tried to install them automatically but couldn't (needs a password "
-                                     "in the terminal, or a non-apt system). Install them, then retry:\n"
-                                     "    " + getattr(installer, "_GDS3D_FONT_CMD",
-                                                      "sudo apt-get install -y xfonts-base")}
-        except Exception:
-            pass
     # KLayout: attach the run's DRC/XOR marker databases so violations render.
     # Only when the opened file belongs to that run — markers name the run's top
     # cell, so pinning them onto an unrelated GDS (a cell, another design) would
@@ -555,8 +438,7 @@ def open_in_tool(tool: str, file_path: str | Path, *,
         launch = spawn_viewer(argv, tool=tool, label=spec["label"], cwd=str(f.parent), env=launch_env)
         out: Dict[str, Any] = {
             "ok": True, "tool": tool, "label": spec["label"], "file": str(f),
-            "used_tech": bool((use_tech and (tech.get("magicrc") or tech.get("klayout_lyp")))
-                              or tech.get("gds3d_process")),
+            "used_tech": bool(use_tech and (tech.get("magicrc") or tech.get("klayout_lyp"))),
             "tech_root": tech.get("root"),
             "launch": launch["id"], "log": launch["log"],
         }

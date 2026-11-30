@@ -2,10 +2,10 @@
 //
 // The server sends each layer's merged shapes as flat triangles plus their
 // outline edges (controller/layoutview.mesh); here every layer becomes a slab
-// between its real bottom and top height (from the PDK's GDS3D process file),
+// between its real bottom and top height (from the PDK's layer-stack file),
 // with the walls extruded from the edges. Heights can be exaggerated (a real
 // metal stack is ~6 µm tall on a chip ~100 µm wide, so true scale reads flat)
-// and the stack can be spread open, as GDS3D and the Tiny Tapeout viewer do.
+// and the stack can be spread open, as the Tiny Tapeout viewer does.
 // Both are visual scales only: the order and the relative heights stay real.
 //
 // Looks: a studio set rather than a CAD void. A graded backdrop, a ground grid
@@ -142,7 +142,7 @@ void main() {
 // take the app's own layer hues (met1 blue ... met5 orange, as on every LanEx
 // page), vias a light tint of the metal under them, contacts tungsten grey.
 // "Metallic" is copper-to-gold metals over grey silicon; "PDK" is the process
-// file's own colours (what GDS3D shows, close to the 2D layer colours).
+// file's own colours (close to the 2D layer colours).
 export const SCHEMES = {
   lanex: {
     label: "LanEx",

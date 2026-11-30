@@ -8,7 +8,7 @@
 """Lock-in tests for the round-4 user-reported fixes.
 
 Tool-free / pure: build fixtures on disk and assert the pure controller logic.
-Covers cell-usage parsing (the Analytics breakdown) and GDS3D launch resolution.
+Covers cell-usage parsing (the Analytics breakdown) and the 3D view's stack files.
 """
 from __future__ import annotations
 
@@ -71,35 +71,23 @@ def test_cell_usage_ignores_stats_json_without_rpt(tmp_path):
     assert history.cell_usage(run) == []
 
 
-def test_gds3d_argv_includes_process_file():
-    from lanex.controller import desktop
+def test_stack_file_maps_pdk(tmp_path, monkeypatch):
+    from lanex.controller import layoutview
 
-    tech = {"gds3d_process": "/tf/sky130.txt"}
-    argv = desktop._build_argv("gds3d", "gds3d", "/x.gds", tech, True)
-    # GDS3D needs -p <process> or it opens nothing.
-    assert argv == ["gds3d", "-p", "/tf/sky130.txt", "-i", "/x.gds"]
-
-
-def test_gds3d_process_file_maps_pdk(tmp_path, monkeypatch):
-    from lanex.controller import desktop
-
-    tf = tmp_path / "tools" / "GDS3D" / "techfiles"
-    tf.mkdir(parents=True)
+    # LanEx's own per-variant stack files.
+    assert Path(layoutview.stack_file("sky130A")).name == "sky130A.txt"
+    assert Path(layoutview.stack_file("ihp-sg13g2")).name == "ihp-sg13g2.txt"
+    assert Path(layoutview.stack_file("gf180mcuD")).name == "gf180mcuD.txt"
+    # With no exact or family file, the family token still finds one
+    # (shortest stem wins over sky130_s10.txt).
+    tf = tmp_path / "stacks"
+    tf.mkdir()
     for name in ("sky130.txt", "sky130_s10.txt", "sg13g2.txt"):
         (tf / name).write_text("# techfile\n", encoding="utf-8")
-    monkeypatch.setenv("LANEX_HOME", str(tmp_path))
-
-    # LanEx's own per-variant files win over GDS3D's family-level upstream set
-    # (which has no gf180 file and puts sg13g2's Activ on the wrong layer).
-    assert Path(desktop.gds3d_process_file("sky130A")).name == "sky130A.txt"
-    assert Path(desktop.gds3d_process_file("ihp-sg13g2")).name == "ihp-sg13g2.txt"
-    assert Path(desktop.gds3d_process_file("gf180mcuD")).name == "gf180mcuD.txt"
-    # With no exact or family file, the family token still finds an upstream
-    # one (shortest stem wins over sky130_s10.txt).
-    monkeypatch.setattr(desktop, "BUNDLED_GDS3D_DIR", tmp_path / "none")
-    assert Path(desktop.gds3d_process_file("sky130A")).name == "sky130.txt"
-    assert Path(desktop.gds3d_process_file("ihp-sg13g2")).name == "sg13g2.txt"
-    assert desktop.gds3d_process_file("gf180mcuD") is None
+    monkeypatch.setattr(layoutview, "BUNDLED_STACK_DIR", tf)
+    assert Path(layoutview.stack_file("sky130A")).name == "sky130.txt"
+    assert Path(layoutview.stack_file("ihp-sg13g2")).name == "sg13g2.txt"
+    assert layoutview.stack_file("gf180mcuD") is None
 
 
 def test_relativize_to_handles_space_and_absolute(tmp_path):
@@ -122,16 +110,3 @@ def test_relativize_to_handles_space_and_absolute(tmp_path):
     # Paths outside the design dir are left as-is (can't be relativised).
     assert _relativize_to(["/elsewhere/x.v"], base) == ["/elsewhere/x.v"]
     assert _relativize_to(None, base) == []
-
-
-def test_desktop_resolve_bin_finds_capital_gds3d(tmp_path, monkeypatch):
-    # GDS3D's Makefile emits a capital "GDS3D"; resolution must find it via alts.
-    from lanex.controller import desktop
-
-    bindir = tmp_path / "bin"
-    bindir.mkdir()
-    exe = bindir / "GDS3D"
-    exe.write_text("#!/bin/sh\n", encoding="utf-8")
-    exe.chmod(0o755)
-    monkeypatch.setenv("PATH", str(bindir), prepend=False)
-    assert desktop._resolve_bin(desktop._TOOLS["gds3d"]) == str(exe)

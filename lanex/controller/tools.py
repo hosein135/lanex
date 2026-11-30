@@ -91,6 +91,14 @@ _APPROX_TOOL_MB: Dict[str, int] = {
 # can warn on an outdated engine without importing a private helper.
 _ENGINE_MIN_VERSION = {"docker": "25.0.5", "podman": "4.1.0"}
 
+# Tools LanEx used to install and no longer does, with the one line a user who
+# asks for one is told. Saved Setup choices, build manifests and scripts from an
+# older install can still name them: every reader skips them quietly instead of
+# rejecting the old value, and nothing deletes what an older install left.
+RETIRED_TOOLS: Dict[str, str] = {
+    "gds3d": "GDS3D is no longer part of LanEx; the Layout tab has its own 3D view.",
+}
+
 EDA_TOOLS: List[Dict[str, Any]] = [
     {
         "key": "python",
@@ -268,7 +276,7 @@ EDA_TOOLS: List[Dict[str, Any]] = [
         "optional": True,
         # Deliberately NOT in_image: the LibreLane container ships the flow
         # toolchain only (verified: `command -v gtkwave` in librelane:3.0.4 is
-        # empty), so this is a host-side desktop tool like GDS3D.
+        # empty), so this is a host-side desktop tool.
     },
     {
         "key": "ciel",

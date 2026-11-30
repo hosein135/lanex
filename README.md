@@ -78,7 +78,7 @@ curl -fsSL https://raw.githubusercontent.com/lanex-eda/lanex/main/scripts/instal
 
 | Profile | Installs |
 |---|---|
-| `recommended` | Docker, the LibreLane image, Verilator, Icarus Verilog, GTKWave, Graphviz, GDS3D, sky130A |
+| `recommended` | Docker, the LibreLane image, Verilator, Icarus Verilog, GTKWave, Graphviz, sky130A |
 | `custom` | Your pick of engine, tools, PDKs and libraries |
 | `minimal` | The app only |
 | `complete` | Every tool and PDK |
@@ -120,7 +120,7 @@ With your own design, the flow is four steps:
 <tr>
 <td valign="top">
 <img src="docs/screenshots/layout-3d.png" alt="The finished chip in 3D">
-<p><b>Layout</b><br><sub>Every stage, layer and cell, the chip in 3D, and KLayout, Magic or GDS3D in one click.</sub></p>
+<p><b>Layout</b><br><sub>Every stage, layer and cell, the chip in 3D, and KLayout, Magic or OpenROAD in one click.</sub></p>
 </td>
 <td valign="top">
 <img src="docs/screenshots/verify.png" alt="Verify">

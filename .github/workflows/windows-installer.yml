@@ -82,7 +82,6 @@ jobs:
       wheel-sha256: ${{ steps.inputs.outputs.wheel-sha256 }}
       wheel-name: ${{ steps.inputs.outputs.wheel-name }}
       image-digest: ${{ steps.inputs.outputs.image-digest }}
-      gds3d-commit: ${{ steps.inputs.outputs.gds3d-commit }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -114,14 +113,11 @@ jobs:
             -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' \
             https://ghcr.io/v2/librelane/librelane/manifests/3.0.4 |
             tr -d '\r' | sed -n 's/^[Dd]ocker-[Cc]ontent-[Dd]igest: //p')
-          gds=$(git ls-remote https://github.com/trilomix/GDS3D.git HEAD | cut -f1)
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
-          [[ "$gds" =~ ^[0-9a-f]{40}$ ]]
           {
             echo "wheel-name=$wheel_name"
             echo "wheel-sha256=$(sha256sum "$wheel_name" | cut -d' ' -f1)"
             echo "image-digest=$digest"
-            echo "gds3d-commit=$gds"
           } >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
@@ -359,7 +355,6 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $image = 'ghcr.io/librelane/librelane:3.0.4'
           $digest = '${{ needs.candidate-inputs.outputs.image-digest }}'
-          $gds = '${{ needs.candidate-inputs.outputs.gds3d-commit }}'
           # The rootfs and apt pins live in one place, the local build script, so
           # CI and a local build can't drift apart again.
           $pins = python -c "import json, runpy; g = runpy.run_path('scripts/build_windows_release.py', run_name='pins'); print(json.dumps({k: g[k] for k in ('ROOTFS_URL', 'ROOTFS_URLS', 'ROOTFS_SHA256', 'ROOTFS_SIZE_BYTES', 'APT_SNAPSHOT')}))" | ConvertFrom-Json
@@ -387,7 +382,6 @@ jobs:
             RootfsSizeBytes = [int64]$pins.ROOTFS_SIZE_BYTES
             ImageReference = $image
             ImageDigest = $digest
-            Gds3dCommit = $gds
           }
           $baked = '${{ needs.bake-rootfs.outputs.sha256 }}'
           if ($baked) {

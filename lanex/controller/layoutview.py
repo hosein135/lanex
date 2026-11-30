@@ -1572,18 +1572,60 @@ def viewer_commands(run_dir: Path, tag: str) -> Dict[str, str]:
 # --------------------------------------------------------------------------- 3D
 # The in-app 3D view: each layer's merged shapes as flat triangles (the top
 # face) plus their outline edges (the browser extrudes the walls), stacked at
-# real heights: the PDK's GDS3D process file (LanEx bundles one per supported
-# PDK, desktop.gds3d_process_file), else the PDK's own KLayout 2.5D stack
+# real heights: the PDK's layer-stack file (LanEx bundles one per supported
+# PDK, see stack_file), else the PDK's own KLayout 2.5D stack
 # (libs.tech/klayout/tech/d25/*.lyd25), else an even, honest-looking generic
 # spacing (said so in the reply).
 _MAX_3D_PRIMS = 2_600_000
 
+# LanEx's own layer-stack files, one per supported PDK variant, written from
+# each PDK's data (see their headers and scripts/gen_gds3d_techfiles.py).
+# They use GDS3D's process-file format, hence the folder's name.
+BUNDLED_STACK_DIR = Path(__file__).resolve().parent.parent / "data" / "gds3d"
+
+# A variant with no file of its own (and no family-level file) uses the
+# variant LanEx targets for that family.
+_STACK_DEFAULT_VARIANT = {"sky130": "sky130A", "gf180mcu": "gf180mcuD", "ihp-sg13g2": "ihp-sg13g2"}
+
+
+def stack_file(pdk: Optional[str]) -> Optional[str]:
+    """The bundled layer-stack file for *pdk*, or None.
+
+    Most specific match first: the exact PDK name, then the family name,
+    then the variant LanEx targets for that family, then any file whose
+    name holds the family token (shortest stem wins, so sky130.txt would
+    beat sky130_s10.txt). None when the PDK has no file, and the 3D view
+    falls back to the PDK's 2.5D stack or generic heights."""
+    if not pdk:
+        return None
+    p = pdk.lower()
+    try:
+        from . import installer
+        family = installer._pdk_family(pdk).lower()
+    except Exception:
+        family = p
+    if p.startswith("sky130"):
+        token = "sky130"
+    elif p.startswith("gf180"):
+        token = "gf180"
+    elif "sg13g2" in p:
+        token = "sg13g2"
+    else:
+        token = p
+    files = sorted(BUNDLED_STACK_DIR.glob("*.txt")) if BUNDLED_STACK_DIR.is_dir() else []
+    for want in dict.fromkeys((p, family, _STACK_DEFAULT_VARIANT.get(family, p).lower())):
+        hit = next((f for f in files if f.stem.lower() == want), None)
+        if hit is not None:
+            return str(hit)
+    cands = [f for f in files if token in f.stem.lower()]
+    cands.sort(key=lambda f: len(f.stem))
+    return str(cands[0]) if cands else None
+
 
 def _gds3d_stack(pdk: Optional[str]) -> Tuple[Dict[str, Dict[str, Any]], Optional[str]]:
-    """``"l/d" -> {name, z0, z1 (µm), color}`` from the PDK's GDS3D process file."""
+    """``"l/d" -> {name, z0, z1 (µm), color}`` from the PDK's bundled stack file."""
     try:
-        from .desktop import gds3d_process_file
-        path = gds3d_process_file(pdk)
+        path = stack_file(pdk)
     except Exception:
         path = None
     if not path:

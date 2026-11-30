@@ -14,7 +14,6 @@ def _manifest() -> dict:
         "schema": 1,
         "dependencies": {"librelane": "3.0.4", "ciel": "2.6.1"},
         "image": {"reference": "ghcr.io/librelane/librelane:3.0.4", "digest": "sha256:" + "d" * 64},
-        "gds3d": {"commit": "e" * 40},
         "pdkPins": {
             "variants": {
                 "sky130A": {"family": "sky130", "requiredVersion": "a" * 40},
@@ -53,7 +52,30 @@ def test_default_plan_selects_every_sky130_library(tmp_path: Path) -> None:
             "libraries": ["io", "hd", "sram"],
         }
     ]
-    assert {"verilator", "iverilog", "graphviz", "gtkwave", "gds3d"} == set(plan["nativeTools"])
+    assert {"verilator", "iverilog", "graphviz", "gtkwave"} == set(plan["nativeTools"])
+
+
+def test_an_older_manifest_and_choices_naming_gds3d_still_load(tmp_path: Path) -> None:
+    # GDS3D was dropped (2026-12-01). A build manifest from an older release
+    # still carries its pin, and Setup's or install.sh's saved choices still
+    # list it: an upgrade or repair must go on without it, not stop.
+    old = _manifest()
+    old["gds3d"] = {"repository": "trilomix/GDS3D", "commit": "e" * 40}
+    path = _write(tmp_path, old)
+    plan = provisioning.load_plan(
+        path, choices={"profile": "custom", "engine": "docker", "image": True,
+                       "pdks": ["sky130A"], "nativeTools": ["verilator", "gds3d", "gtkwave"]})
+    assert plan["nativeTools"] == ["verilator", "gtkwave"]
+    # The owner-state form Setup writes ({"choices": {...}}), read from disk.
+    state = _write(tmp_path, {"phase": "ready", "choices": {
+        "profile": "custom", "engine": "docker", "image": True, "pdks": [],
+        "nativeTools": ["gds3d"]}}, "state.json")
+    assert provisioning.load_plan(path, choices_path=state)["nativeTools"] == []
+    # A manifest without the pin (this release's) loads too.
+    assert provisioning.load_plan(_write(tmp_path, _manifest(), "new.json"))["nativeTools"]
+    # Anything else unknown is still refused.
+    with pytest.raises(provisioning.ProvisioningInputError, match="unsupported"):
+        provisioning.load_plan(path, choices={"nativeTools": ["rm -rf"], "pdks": []})
 
 
 def test_advanced_libraries_include_required_and_reject_unknown(tmp_path: Path) -> None:
@@ -108,17 +130,6 @@ def test_custom_plan_rejects_pdk_without_image(tmp_path: Path) -> None:
             choices={"profile": "custom", "engine": "docker", "image": False,
                      "pdks": ["sky130A"], "nativeTools": []},
         )
-
-
-def test_gds3d_requires_linux_cpp_driver_not_cc(monkeypatch: pytest.MonkeyPatch) -> None:
-    from lanex.controller import platform_env
-
-    monkeypatch.setattr(
-        platform_env,
-        "usable_which",
-        lambda name: "/usr/bin/" + name if name in {"git", "make", "cc"} else None,
-    )
-    assert installer._missing_gds3d_build_tools() == ["a C++ compiler"]
 
 
 def _mock_pdk_environment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -335,7 +346,7 @@ def test_readiness_names_missing_gds_daemon_image_and_library(
         choices={
             "pdks": ["sky130A"],
             "libraries": {"sky130A": []},
-            "nativeTools": ["gds3d"],
+            "nativeTools": ["verilator"],
             "engine": "docker",
         },
     )
@@ -344,7 +355,7 @@ def test_readiness_names_missing_gds_daemon_image_and_library(
         "version",
         lambda name: {"librelane": "3.0.4", "ciel": "2.6.1"}[name],
     )
-    monkeypatch.setattr(platform_env, "resolve_user_bin", lambda *a, **k: None)
+    monkeypatch.setattr(platform_env, "usable_which", lambda *a, **k: None)
     monkeypatch.setattr(
         tools,
         "resolve_engine",
@@ -357,7 +368,7 @@ def test_readiness_names_missing_gds_daemon_image_and_library(
     )
     report = provisioning.readiness_report(plan, functional=False)
     assert report["ready"] is False
-    assert report["checks"]["native:gds3d"]["ready"] is False
+    assert report["checks"]["native:verilator"]["ready"] is False
     assert report["checks"]["engine:docker"]["ready"] is False
     assert report["checks"]["container:image"]["ready"] is False
     assert report["checks"]["pdk:sky130A:hd"]["ready"] is False
@@ -614,13 +625,3 @@ def test_image_pull_skips_socket_check_only_when_asked(monkeypatch: pytest.Monke
         "ghcr.io/librelane/librelane:3.0.4", digest, require_local_socket=False
     )
     assert host["ok"] is True
-
-
-def test_darwin_wrapper_target_reads_the_exec_line(tmp_path: Path) -> None:
-    app = tmp_path / "GDS3D.app" / "Contents" / "MacOS" / "GDS3D"
-    wrapper = tmp_path / "gds3d"
-    wrapper.write_text(f'#!/bin/sh\nexec {app} "$@"\n', encoding="utf-8")
-    assert provisioning._darwin_wrapper_target(str(wrapper)) == str(app)
-    binary = tmp_path / "plain"
-    binary.write_bytes(b"\xcf\xfa\xed\xfe")
-    assert provisioning._darwin_wrapper_target(str(binary)) == str(binary)

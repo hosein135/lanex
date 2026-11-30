@@ -567,7 +567,7 @@ def test_recommended_and_minimal_plans_are_canonical_and_honest(tmp_path: Path) 
     )
     assert recommended["choices"] == {
         "schema": 1, "profile": "recommended", "engine": "docker", "image": True,
-        "nativeTools": ["verilator", "iverilog", "graphviz", "gtkwave", "gds3d"],
+        "nativeTools": ["verilator", "iverilog", "graphviz", "gtkwave"],
         "pdks": ["sky130A"], "libraries": {"sky130A": ["sky130_fd_sc_hd"]},
     }
     assert recommended["estimates"]["downloadBytes"] > 3 * 1024**3
@@ -653,6 +653,30 @@ def test_selection_file_is_validated_and_normalized(tmp_path: Path) -> None:
     )
     assert plan["choices"]["engine"] == "podman"
     assert plan["choices"]["libraries"]["gf180mcuD"] == ["gf180mcu_fd_sc_mcu7t5v0"]
+
+
+def test_saved_choices_naming_gds3d_still_plan_without_it(tmp_path: Path) -> None:
+    # GDS3D was dropped (2026-12-01). The state an older Setup saved still lists
+    # it; an upgrade or repair must plan everything else, not refuse.
+    manifest = tmp_path / "manifest.json"
+    _manifest(manifest)
+    selections = tmp_path / "selections.json"
+    selections.write_text(json.dumps({"choices": {
+        "profile": "custom", "engine": "docker", "image": True,
+        "nativeTools": ["verilator", "gds3d", "graphviz"], "pdks": ["sky130A"],
+    }}), encoding="utf-8")
+    plan = _run_setup(
+        "-Action", "PlanChoices", "-ManifestPath", manifest,
+        "-ChoicesPath", selections,
+    )
+    assert plan["choices"]["nativeTools"] == ["verilator", "graphviz"]
+    # Anything else unknown is still refused.
+    failed = _run_setup(
+        "-Action", "PlanChoices", "-ManifestPath", manifest,
+        "-ChoicesJson", json.dumps({"profile": "custom", "engine": "docker", "image": True,
+                                    "nativeTools": ["not-a-tool"], "pdks": []}), ok=False,
+    )
+    assert "Unsupported native tool selection" in failed.stderr
 
 
 def test_selection_estimate_credits_only_completed_state(tmp_path: Path) -> None:
@@ -797,8 +821,9 @@ def test_manifest_generator_hashes_exact_checkout_payloads(tmp_path: Path) -> No
         "-RootfsSha256", "d" * 64, "-RootfsSizeBytes", "123",
         "-BakedRootfsSha256", "1" * 64, "-BakedRootfsSizeBytes", "456",
         "-BakedPackageInventoryPath", inventory,
-        "-ImageDigest", "sha256:" + "e" * 64, "-Gds3dCommit", "f" * 40,
+        "-ImageDigest", "sha256:" + "e" * 64,
     )
+    assert "gds3d" not in manifest   # GDS3D is not built any more (2026-12-01)
     assert manifest["source"] == {"repository": "owner/fork", "ref": "pull/7/head", "sha": "c" * 40}
     assert manifest["payload"]["wheel"]["sha256"] == hashlib.sha256(wheel.read_bytes()).hexdigest()
     assert manifest["bakedRootfs"]["url"] is None

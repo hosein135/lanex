@@ -169,7 +169,7 @@ function checks() {
 // tl-pdk-<key>, tl-viewer-<key>, tl-helper-<key>, tl-local-<key>).
 const TOOLS = [
   ["engine", "Container engine (Docker or Podman)"], ["image", "LibreLane image"], ["ciel", "ciel, the PDK manager"],
-  ["klayout", "KLayout"], ["magic", "Magic"], ["openroad", "OpenROAD GUI"], ["gds3d", "GDS3D"],
+  ["klayout", "KLayout"], ["magic", "Magic"], ["openroad", "OpenROAD GUI"],
   ["iverilog", "Icarus Verilog"], ["gtkwave", "GTKWave"], ["verilator", "Verilator"],
 ];
 function tools() {

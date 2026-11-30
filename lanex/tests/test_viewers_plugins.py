@@ -59,7 +59,8 @@ def test_desktop_open_in_tool_guards(tmp_path: Path):
     assert r["ok"] is False
     # available_tools reports the whitelist with availability flags.
     tools = {t["key"] for t in desktop.available_tools()}
-    assert {"klayout", "gds3d", "magic"} <= tools
+    assert {"klayout", "magic"} <= tools
+    assert "gds3d" not in tools    # dropped 2026-12-01; the Layout tab has 3D
 
 
 def test_plugin_surface_removed():

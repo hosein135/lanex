@@ -200,7 +200,7 @@ async function mount3d(host, tok, hidden) {
   wireLegend(host, hidden, () => three.setVisible(V.vis));
   const stack = String(head.stack || "");
   note.textContent = "Drag to turn, right-drag to move, scroll to zoom. " +
-    (stack.startsWith("gds3d") ? "Heights from the PDK's GDS3D process file, stretched so the thin layers read."
+    (stack.startsWith("gds3d") ? "Heights from the PDK's layer-stack file, stretched so the thin layers read."
       : stack.startsWith("d25") ? "Heights from the PDK's KLayout 2.5D stack, stretched so the thin layers read."
       : "This PDK has no 3D stack file, so the layers are evenly spaced in their real order.");
   host.querySelector(".cl-lv-bar .seg").addEventListener("click", (e) => {

@@ -391,7 +391,7 @@ function handleFollowed(ev) {
         api.fixPdkPermissions().catch((e) => toast.show(e.message || "fix failed", "err"));
       });
     }
-    // Surface non-pipeline streamed output (tool/PDK/GDS3D installs) in a
+    // Surface non-pipeline streamed output (tool/PDK installs) in a
     // closeable right-side drawer, since these can be triggered from any tab.
     if (!isImagePull) {
       import("./modules/logdrawer.js").then((d) => {

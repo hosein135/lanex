@@ -11,12 +11,10 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""macOS install-path fixes: GDS3D prebuilt app, engine installs, XQuartz.
+"""macOS install-path fixes: engine installs, XQuartz.
 
 Locks the round-59 macOS foolproofing:
 
-* GDS3D's ``mac/`` tree has NO Makefile (an Xcode project + a prebuilt
-  ``GDS3D.app``) — the darwin install must use the prebuilt app, never ``make``.
 * ``brew install --cask docker-desktop`` conflicts with leftovers of a previous
   Docker install → retried with ``--force``; podman's "no bottle available"
   (Tier-3 brew) is routed to Docker Desktop guidance; a fresh podman gets its
@@ -35,38 +33,6 @@ from pathlib import Path
 
 from lanex.controller import container_tools, installer, platform_env
 from lanex.controller import tools as tools_mod
-
-
-# ---------------------------------------------------------------- GDS3D ----
-
-def test_gds3d_darwin_script_uses_prebuilt_app_not_make(tmp_path):
-    script = installer._gds3d_darwin_script(tmp_path / "GDS3D", tmp_path / "bin")
-    # The exact round-58 macOS failure was `make` in a Makefile-less dir.
-    assert " make" not in script and ";make" not in script
-    assert "GDS3D.app/Contents/MacOS/GDS3D" in script
-    assert installer._GDS3D_REPO in script
-    assert script.startswith("set -e; ")
-    # Wrapper (not a copy): moving the binary out of the .app would break its
-    # bundle resource lookup.
-    assert "exec %s" in script or "exec " in script
-    assert str(tmp_path / "bin" / "gds3d") in script
-
-
-def test_gds3d_darwin_script_fails_loud_when_prebuilt_missing(tmp_path):
-    script = installer._gds3d_darwin_script(tmp_path / "GDS3D", tmp_path / "bin")
-    assert "no longer ships the prebuilt macOS app" in script
-    assert "exit 1" in script
-
-
-def test_gds3d_linux_build_keeps_linux_subdir_only():
-    import inspect
-
-    src = inspect.getsource(installer._install_gds3d)
-    # The mac branch must exit before the make-based build; the build itself
-    # only ever cds into linux/ (the sole tree with a Makefile).
-    assert '"mac" if sys.platform' not in src
-    assert 'subdir = "linux"' in src
-    assert "_install_gds3d_darwin()" in src
 
 
 # --------------------------------------------------------- brew failures ----

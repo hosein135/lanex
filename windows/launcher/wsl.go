@@ -132,7 +132,7 @@ func decodeUTF16LE(b []byte) string {
 //
 // THE ONE `wsl.exe` INVOCATION. Three rules, all learned the hard way and
 // documented in docs/windows-manual.md — break any of them and the desktop
-// viewers (GTKWave, KLayout, GDS3D, OpenROAD GUI) open blank windows titled
+// viewers (GTKWave, KLayout, OpenROAD GUI) open blank windows titled
 // "[WARN: COPY MODE]":
 //
 //  1. `bash -ic`, never `bash -c`. WSLg only brings its GUI bridge up cleanly

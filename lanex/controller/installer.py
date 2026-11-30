@@ -1752,7 +1752,6 @@ def _verify_install(key: str) -> bool:
         "librelane": lambda: _check_cmd("librelane"),
         "docker": lambda: _check_cmd("docker"),
         "podman": lambda: _check_cmd("podman"),
-        "gds3d": lambda: _check_cmd("gds3d") or (Path.home() / ".local" / "bin" / "gds3d").exists(),
         "graphviz": lambda: _check_cmd("dot"),
         "gtkwave": _gtkwave_usable,
     }
@@ -1766,60 +1765,7 @@ def _verify_install(key: str) -> bool:
 # Public API
 # ---------------------------------------------------------------------------
 
-_GDS3D_REPO = "https://github.com/trilomix/GDS3D"
-
-# The Debian/Ubuntu dev packages GDS3D's Linux build needs. build-essential gives
-# git/make/g++; the rest provide the X11 + OpenGL/GLUT headers it #includes
-# (X11/keysym.h, GL/gl.h, GL/glu.h, GL/glut.h) — missing on stock WSL/Ubuntu.
-_GDS3D_APT_PACKAGES = [
-    "git", "build-essential", "libx11-dev", "libxmu-dev", "libxi-dev",
-    "libgl1-mesa-dev", "libglu1-mesa-dev", "freeglut3-dev",
-]
-# The whole set as one copy-pasteable command — for the manual fallback only.
-# The install path no longer prints it: it installs the packages itself.
-_GDS3D_APT_DEPS_CMD = "sudo apt-get install -y " + " ".join(_GDS3D_APT_PACKAGES)
-
-# RUNTIME (not build) dependency: the legacy X11 ``-misc-fixed-`` bitmap fonts.
-# GDS3D requests the classic ``fixed`` font for its menus and dereferences a NULL
-# when it's absent — an instant segfault the moment the window opens, which a
-# fresh WSL/Ubuntu hits because it ships none of these fonts. Installing
-# ``xfonts-base`` fixes it (user-confirmed).
-_GDS3D_FONT_PACKAGES = ["xfonts-base"]
-_GDS3D_FONT_CMD = "sudo apt-get install -y " + " ".join(_GDS3D_FONT_PACKAGES)
-
-
-def ensure_x11_fixed_fonts() -> Dict[str, Any]:
-    """Make GDS3D's legacy X11 ``fixed`` fonts present, installing them if needed.
-
-    Called at GDS3D launch time so the user never has to discover + run the apt
-    command by hand (the fonts can go missing after install, e.g. a system
-    cleanup). Uses the same escalation as every other install: passwordless sudo
-    if available, else a one-time terminal/pkexec password (``_run_argv``), and
-    streams progress over the existing SSE bus. Returns ``{ok, ...}``; ``ok`` True
-    means present (or just installed). On a non-apt distro or when escalation
-    isn't possible it returns ``ok: False`` + the exact manual command instead of
-    blocking. Safe to call repeatedly; no-op when the fonts already look present.
-    """
-    from . import platform_env
-    present = platform_env.x11_fixed_fonts_present()
-    if present is not False:
-        # True (present) or None (can't tell) — never block on an uncertain probe.
-        return {"ok": True, "already": True}
-    if not shutil.which("apt-get"):
-        return {"ok": False, "need": "x11-fonts", "manual": _GDS3D_FONT_CMD,
-                "error": "Legacy X11 fonts (xfonts-base) are missing and this isn't a "
-                         "Debian/apt system. Install the equivalent fonts package, then retry."}
-    res = _apt_install(_GDS3D_FONT_PACKAGES,
-                       label="xfonts-base (GDS3D fonts)", key="xfonts-base")
-    installed = bool(res.get("ok")) and platform_env.x11_fixed_fonts_present() is not False
-    out: Dict[str, Any] = dict(res)
-    out["ok"] = installed
-    if not installed:
-        out.setdefault("need", "x11-fonts")
-        out.setdefault("manual", _GDS3D_FONT_CMD)
-    return out
-
-# RUNTIME dependency for every native GL viewer (GDS3D, KLayout, OpenROAD GUI):
+# RUNTIME dependency for every native GL viewer (KLayout, OpenROAD GUI):
 # Mesa's DRI drivers. Fresh minimal WSL/Ubuntu images ship WITHOUT
 # libgl1-mesa-dri, leaving the tool with no renderer at all — the blank
 # `[WARN: COPY MODE]` window class of bugs. Installing this set provides BOTH
@@ -1870,337 +1816,6 @@ def ensure_gl_runtime() -> Dict[str, Any]:
         out.setdefault("manual", _GL_RUNTIME_CMD)
         out.setdefault("error", gl_runtime_guidance())
     return out
-
-
-# Header → the Debian package that provides it, for the dev-dependency check.
-_GDS3D_HEADER_PACKAGES = {
-    "X11/keysym.h": "libx11-dev",
-    "GL/gl.h": "libgl1-mesa-dev",
-    "GL/glu.h": "libglu1-mesa-dev",
-    "GL/glut.h": "freeglut3-dev",
-}
-
-
-def _header_present(header: str) -> bool:
-    """True if a C/C++ system header is findable in the usual include roots."""
-    roots = [
-        "/usr/include", "/usr/local/include",
-        "/usr/include/x86_64-linux-gnu", "/usr/include/aarch64-linux-gnu",
-        os.environ.get("CPATH", ""), os.environ.get("C_INCLUDE_PATH", ""),
-    ]
-    extra = os.environ.get("CPLUS_INCLUDE_PATH", "")
-    for chunk in (os.environ.get("CPATH", ""), extra):
-        roots.extend(p for p in chunk.split(os.pathsep) if p)
-    for root in roots:
-        if root and Path(root, header).is_file():
-            return True
-    return False
-
-
-def _missing_gds3d_dev_packages() -> List[str]:
-    """Debian dev packages whose headers GDS3D needs but that are absent.
-
-    Only meaningful on Linux (header-file check). Returns ``[]`` on macOS/Windows
-    (handled separately) or when all headers are already present.
-    """
-    if not sys.platform.startswith("linux"):
-        return []
-    missing: List[str] = []
-    for header, pkg in _GDS3D_HEADER_PACKAGES.items():
-        if not _header_present(header) and pkg not in missing:
-            missing.append(pkg)
-    return missing
-
-
-def _missing_gds3d_build_tools() -> List[str]:
-    """Human names of the build tools GDS3D needs and this host doesn't have.
-
-    Names, not packages, because this list is also what a failure message shows
-    the user (``_gds3d_toolchain_packages`` turns it into apt packages). A real
-    C++ driver is required; a C-only ``cc`` is not sufficient evidence.
-    """
-    from . import platform_env
-
-    missing = [t for t in ("git", "make") if not platform_env.usable_which(t)]
-    # A C compiler driver (cc/gcc) is not proof that this C++ source can link,
-    # and WSL must not accept a similarly named Windows executable on PATH.
-    if not (platform_env.usable_which("g++") or platform_env.usable_which("clang++")):
-        missing.append("a C++ compiler")
-    return missing
-
-
-def _gds3d_toolchain_packages(missing_tools: List[str]) -> List[str]:
-    """Debian packages that supply the missing entries of *missing_tools*.
-
-    ``build-essential`` is the one that carries both make and g++, so a host
-    missing either gets the same package — installing it twice over is what apt
-    is for.
-    """
-    pkgs: List[str] = []
-    if "git" in missing_tools:
-        pkgs.append("git")
-    if "make" in missing_tools or "a C++ compiler" in missing_tools:
-        pkgs.append("build-essential")
-    return pkgs
-
-
-def _x11_fixed_fonts_missing() -> bool:
-    """True when GDS3D's required legacy X11 fonts look absent (Linux only).
-
-    Conservative: only ``True`` when we can positively tell the fonts are
-    missing, so we never add a needless apt package on an uncertain probe.
-    """
-    from . import platform_env
-
-    return platform_env.x11_fixed_fonts_present() is False
-
-
-def _gds3d_dep_guidance(packages: List[str]) -> str:
-    """Per-distro guidance for installing GDS3D's missing dev headers."""
-    apt = "sudo apt-get install -y " + " ".join(packages)
-    return (
-        "GDS3D's build needs development headers that aren't installed "
-        "(it #includes X11/keysym.h and OpenGL/GLUT headers). Install them, then "
-        "click Build again:\n"
-        "    Debian/Ubuntu/WSL: " + apt + "\n"
-        "    Fedora/RHEL: sudo dnf install -y libX11-devel mesa-libGL-devel "
-        "mesa-libGLU-devel freeglut-devel gcc-c++ make git\n"
-        "    Arch: sudo pacman -S --needed libx11 mesa glu freeglut base-devel git"
-    )
-
-
-def _rosetta_present() -> Optional[bool]:
-    """Is Rosetta 2 installed on this Apple Silicon Mac? None when unknowable.
-
-    The GDS3D repo ships an Intel (x86_64) prebuilt app; on arm64 it runs only
-    under Rosetta 2. ``oahd`` is Rosetta's launch daemon; the runtime file is
-    the fallback probe. Never raises."""
-    try:
-        if Path("/Library/Apple/usr/share/rosetta/rosetta").exists():
-            return True
-        rc = subprocess.run(["/usr/bin/pgrep", "-q", "oahd"],
-                            capture_output=True, timeout=5).returncode
-        return rc == 0
-    except Exception:
-        return None
-
-
-def _gds3d_darwin_script(src: Path, bindir: Path) -> str:
-    """The shell script that installs GDS3D on macOS.
-
-    The repo's ``mac/`` directory has NO Makefile — it holds an Xcode project
-    plus a prebuilt, self-contained ``GDS3D.app`` (x86_64, links only system
-    frameworks). Running ``make`` there fails with "No targets specified and no
-    makefile found", which is exactly the bug this replaces. So on macOS the
-    install is: clone/update the repo, verify the prebuilt binary, and drop a
-    tiny exec wrapper at ``~/.local/bin/gds3d`` that runs the binary IN PLACE
-    (moving it out of the .app would break its bundle resource lookup)."""
-    import shlex
-    q = shlex.quote
-    app_bin = src / "mac" / "GDS3D.app" / "Contents" / "MacOS" / "GDS3D"
-    wrapper = bindir / "gds3d"
-    return (
-        "set -e; "
-        f"mkdir -p {q(str(src.parent))} {q(str(bindir))}; "
-        f"if [ -d {q(str(src))}/.git ]; then cd {q(str(src))}; git pull --ff-only || true; "
-        f"else git clone --depth 1 {q(_GDS3D_REPO)} {q(str(src))}; fi; "
-        f'if [ ! -x {q(str(app_bin))} ]; then '
-        'echo "ERROR: the repo no longer ships the prebuilt macOS app"; exit 1; fi; '
-        # git clones carry no quarantine attr, but clear it anyway (harmless).
-        f"xattr -dr com.apple.quarantine {q(str(app_bin.parent.parent.parent))} 2>/dev/null || true; "
-        f"printf '#!/bin/sh\\nexec %s \"$@\"\\n' {q(str(app_bin))} > {q(str(wrapper))}; "
-        f"chmod +x {q(str(wrapper))}; "
-        f"test -x {q(str(wrapper))}; "
-        f"echo installed to {q(str(wrapper))}"
-    )
-
-
-def _install_gds3d_darwin() -> Dict[str, Any]:
-    """GDS3D on macOS: use the prebuilt app the repo ships (no build).
-
-    Prerequisite is git only — but macOS's ``/usr/bin/git`` is a shim that pops
-    a GUI "install the developer tools?" dialog when the Command Line Tools are
-    absent, so check ``xcode-select -p`` first and give the exact command
-    instead of a mystery non-zero exit."""
-    try:
-        rc = subprocess.run(["xcode-select", "-p"], capture_output=True,
-                            timeout=10).returncode
-    except Exception:
-        rc = 1
-    if rc != 0:
-        g = ("git needs Apple's Command Line Tools. Run `xcode-select --install`, "
-             "finish the dialog, then click Install again.")
-        _emit("installer_error", {"key": "gds3d", "message": g})
-        return {"ok": False, "guidance": g, "reason": g}
-
-    from . import platform_env
-    home = platform_env.home()
-    src = home / "tools" / "GDS3D"
-    bindir = Path.home() / ".local" / "bin"
-    script = _gds3d_darwin_script(src, bindir)
-    res = _run_argv(["bash", "-lc", script], label="gds3d (prebuilt macOS app)", key="gds3d")
-    if _is_cancelled("gds3d"):
-        return _cancelled_result("gds3d")
-    if res.get("rc") == 0 and (bindir / "gds3d").exists():
-        msg = f"GDS3D installed → {bindir / 'gds3d'} (prebuilt app from the GDS3D repo)."
-        if platform_machine() == "arm64" and _rosetta_present() is False:
-            msg += (" NOTE: the binary is Intel-only and this Mac has no Rosetta 2 — run "
-                    "`softwareupdate --install-rosetta --agree-to-license` once, or GDS3D "
-                    "will fail with 'Bad CPU type in executable'.")
-        _emit("installer_info", {"key": "gds3d", "message": msg})
-        return {"ok": True, "method": "prebuilt", "label": "gds3d (prebuilt macOS app)",
-                "path": str(bindir / "gds3d")}
-    g = ("Couldn't install the prebuilt GDS3D app — see the Install logs. Fallbacks: "
-         f"open {_GDS3D_REPO} → mac/GDS3D.xcodeproj in Xcode and build it yourself, "
-         "or use the 2D viewers (KLayout/Magic), which don't need GDS3D.")
-    _emit("installer_error", {"key": "gds3d", "message": g})
-    return {"ok": False, "reason": g, "guidance": g, "rc": res.get("rc")}
-
-
-def _install_gds3d() -> Dict[str, Any]:
-    """Guided install of GDS3D (the open-source 3D GDS viewer).
-
-    GDS3D has no package-manager release. Linux: build the small OpenGL binary
-    from source into ``~/.local/bin`` (the repo's ``linux/`` tree has the
-    Makefile). macOS: the repo ships a prebuilt ``GDS3D.app`` — install that
-    (the ``mac/`` tree has an Xcode project, NO Makefile, so a source build is
-    not a one-click path there). Windows: point at the prebuilt binary. Streams
-    progress via the same installer events; honest guidance on failure."""
-    import shlex
-
-    if sys.platform == "win32":
-        g = ("GDS3D ships a prebuilt Windows binary — download it from "
-             f"{_GDS3D_REPO}/releases, put gds3d.exe on your PATH, then click Recheck.")
-        _emit("installer_error", {"key": "gds3d", "message": g})
-        return {"ok": False, "guidance": g, "reason": g}
-
-    if sys.platform == "darwin":
-        return _install_gds3d_darwin()
-
-    env = detect_environment()
-    missing = _missing_gds3d_build_tools()
-    if missing and not env.get("apt"):
-        # No apt = nothing to auto-install with. Inside the bundled LibreLane
-        # image (Nix base, no apt) GDS3D simply can't be built, so don't show
-        # Debian instructions that will never apply — be honest about it.
-        g = ("GDS3D is a desktop OpenGL viewer and is not bundled in this image — "
-             "it needs a build toolchain (git, make, a C++ compiler) plus an X11 "
-             "display, which the headless container doesn't have. The web cockpit "
-             "doesn't need it; run LanEx on a host with those tools to use GDS3D. "
-             "Missing here: " + ", ".join(missing) + ".")
-        _emit("installer_error", {"key": "gds3d", "message": g})
-        return {"ok": False, "guidance": g, "reason": g}
-
-    # GDS3D's Linux build includes <X11/keysym.h> + OpenGL/GLUT headers. Their dev
-    # packages are missing on a stock WSL/Ubuntu, so make aborts with
-    # "fatal error: X11/keysym.h: No such file or directory". Detect the missing
-    # dev headers up front; auto-install them when apt + non-interactive sudo are
-    # available, otherwise return the exact package list instead of a doomed build.
-    # Install the build headers AND the runtime fonts in one apt call so GDS3D
-    # both compiles and doesn't segfault on first launch. `_run_argv` now
-    # escalates on its own (terminal prompt / pkexec), so we no longer require
-    # passwordless sudo here — only that apt exists.
-    #
-    # The compiler/git/make packages ride in that same call. They used to be a
-    # dead end instead: a "install these yourself, then click Build again"
-    # message, which on the Windows appliance is a hand-off to a terminal the
-    # installer promises the user will never see — while the very next apt call
-    # in this function proved the machinery to install them was right here.
-    build_pkgs = _gds3d_toolchain_packages(missing) + _missing_gds3d_dev_packages()
-    font_pkgs = _GDS3D_FONT_PACKAGES if _x11_fixed_fonts_missing() else []
-    # GDS3D is a GL app: without Mesa's DRI drivers (fresh minimal WSL/Ubuntu
-    # ships none) it opens a blank window or hangs — even software rendering
-    # needs them (llvmpipe IS one of those drivers). Install them alongside.
-    from . import platform_env as _penv
-    gl_pkgs = _GL_RUNTIME_PACKAGES if _penv.mesa_dri_present() is False else []
-    apt_pkgs = build_pkgs + font_pkgs + gl_pkgs
-    if apt_pkgs:
-        if env.get("apt"):
-            _emit("installer_info", {"key": "gds3d",
-                  "message": "installing GDS3D dependencies: " + " ".join(apt_pkgs)})
-            dep_res = _apt_install(apt_pkgs, label="gds3d dependencies (apt)", key="gds3d")
-            if _is_cancelled("gds3d"):
-                return _cancelled_result("gds3d")
-            # Re-probe rather than trust apt's exit code: a partially satisfied
-            # install must not be followed by a build that fails on a header.
-            still_tools = _missing_gds3d_build_tools()
-            still_headers = _missing_gds3d_dev_packages()
-            if still_tools or still_headers:
-                g = _gds3d_dep_guidance(
-                    still_headers or _gds3d_toolchain_packages(still_tools))
-                if still_tools:
-                    g = ("GDS3D's build toolchain could not be installed "
-                         "automatically — still missing: " + ", ".join(still_tools) +
-                         ". The Install log above has apt's own error.\n" + g)
-                _emit("installer_error", {"key": "gds3d", "message": g})
-                return {"ok": False, "guidance": g, "reason": g, "rc": dep_res.get("rc")}
-        elif build_pkgs:
-            g = _gds3d_dep_guidance(build_pkgs)
-            _emit("installer_error", {"key": "gds3d", "message": g})
-            return {"ok": False, "guidance": g, "reason": g}
-
-    from . import platform_env
-    home = platform_env.home()
-    src = home / "tools" / "GDS3D"
-    bindir = Path.home() / ".local" / "bin"
-    # Only the repo's linux/ tree has a Makefile (mac/ = Xcode project + prebuilt
-    # app, handled above; win32 = prebuilt release, handled above).
-    subdir = "linux"
-    q = shlex.quote
-    dest = bindir / "gds3d"
-    pinned_commit = os.environ.get("LANEX_GDS3D_COMMIT", "")
-    if not pinned_commit:
-        # The commit this release was tested with (lanex/data/downloads.json),
-        # so a Tools install builds the same GDS3D as Windows Setup, never
-        # whatever the repository's HEAD is today.
-        try:
-            from .pdkfeed import downloads_manifest
-
-            pinned_commit = str((downloads_manifest().get("gds3d") or {}).get("commit") or "")
-        except Exception:
-            pinned_commit = ""
-    if pinned_commit and not re.fullmatch(r"[0-9a-fA-F]{40}", pinned_commit):
-        return {"ok": False, "reason": "LANEX_GDS3D_COMMIT is not a full commit SHA"}
-    if pinned_commit:
-        source_step = (
-            f"if [ ! -d {q(str(src))}/.git ]; then git clone --no-checkout {q(_GDS3D_REPO)} {q(str(src))}; fi; "
-            f"cd {q(str(src))}; git fetch --depth 1 origin {q(pinned_commit)}; "
-            f"git checkout --detach {q(pinned_commit)}; "
-            f"test \"$(git rev-parse HEAD)\" = {q(pinned_commit)}; "
-        )
-    else:
-        source_step = (
-            f"if [ -d {q(str(src))}/.git ]; then cd {q(str(src))}; git pull --ff-only || true; "
-            f"else git clone --depth 1 {q(_GDS3D_REPO)} {q(str(src))}; fi; "
-        )
-    # The Makefile emits the binary as 'GDS3D' (capital). Earlier we cp'd 'gds3d'
-    # (lowercase) inside an `&&` list, where `set -e` is suppressed for non-final
-    # commands — so the cp failed silently and the build "succeeded" with no
-    # binary. Find whichever name make produced, copy it as a standalone command
-    # (so set -e catches a real failure), then verify the destination exists.
-    script = (
-        "set -e; "
-        f"mkdir -p {q(str(src.parent))} {q(str(bindir))}; "
-        f"{source_step}"
-        f"cd {q(str(src))}/{subdir}; make; "
-        'bin=""; for c in GDS3D gds3d; do [ -f "$c" ] && bin="$c" && break; done; '
-        'if [ -z "$bin" ]; then echo "ERROR: build produced no GDS3D binary"; exit 1; fi; '
-        f"cp \"$bin\" {q(str(dest))}; "
-        f"chmod +x {q(str(dest))}; "
-        f"test -x {q(str(dest))}; "
-        f"echo installed to {q(str(dest))}"
-    )
-    res = _run_argv(["bash", "-lc", script], label="gds3d (source build)", key="gds3d")
-    if _is_cancelled("gds3d"):
-        return _cancelled_result("gds3d")
-    if (res.get("rc") == 0) and (_verify_install("gds3d") or (bindir / "gds3d").exists()):
-        _emit("installer_info", {"key": "gds3d",
-              "message": f"GDS3D built → {bindir / 'gds3d'}. If 'gds3d' isn't found, add {bindir} to your PATH."})
-        return {"ok": True, "method": "source", "label": "gds3d (source build)",
-                "path": str(bindir / "gds3d")}
-    g = ("GDS3D build didn't produce a binary — see Install logs. You can build it "
-         "manually (steps in Tools → Desktop layout viewers).")
-    return {"ok": False, "reason": g, "guidance": g, "rc": res.get("rc")}
 
 
 def _brew_conflict_needs_force(output: str) -> bool:
@@ -2840,6 +2455,11 @@ def install_tool(key: str) -> Dict[str, Any]:
         {"ok": True, "method": "...", "label": "..."} on success, or
         {"ok": False, "tried": [...], "reason": "..."} if all fail.
     """
+    from .tools import RETIRED_TOOLS
+
+    if key in RETIRED_TOOLS:
+        # An older page or script can still ask for a tool LanEx dropped.
+        return {"ok": False, "retired": True, "key": key, "reason": RETIRED_TOOLS[key]}
     if not _begin_job(key):
         return {
             "ok": False,
@@ -2847,8 +2467,6 @@ def install_tool(key: str) -> Dict[str, Any]:
             "reason": f"{key} is already being installed — watch the logs (no second download started).",
         }
     try:
-        if key == "gds3d":
-            return _install_gds3d()
         if key in ("docker", "podman") and sys.platform == "darwin":
             return _install_engine_macos(key)
         if key == "gtkwave" and sys.platform == "darwin":
@@ -2863,7 +2481,7 @@ def install_tool(key: str) -> Dict[str, Any]:
 def install_tool_async(key: str) -> Dict[str, Any]:
     """Non-blocking :func:`install_tool` — the HTTP route's entry point.
 
-    A tool install can legitimately take minutes (a GDS3D source build, apt on a
+    A tool install can legitimately take minutes (a Homebrew cask, apt on a
     slow mirror), far past any sane HTTP timeout — the synchronous route was why
     the UI showed "request timed out" while the build was actually fine. This
     returns ``{status: "started"}`` immediately and runs the install in a
@@ -3691,87 +3309,6 @@ def cancel_all() -> List[str]:
     return sorted(keys)
 
 
-def _uninstall_gds3d() -> Dict[str, Any]:
-    """Remove the source-built GDS3D binary.
-
-    GDS3D has no package-manager release (``_install_gds3d`` builds it from
-    source), so removal = delete the binary from every location the *probe*
-    looks in. That set is deliberately taken from
-    :func:`platform_env.user_bin_dirs` — the same list
-    :func:`platform_env.resolve_user_bin` uses to decide "installed" — plus
-    ``/usr/local/bin`` (needs root, via the same escalation installs use).
-
-    Removal used to delete only ``~/.local/bin/gds3d`` while the probe also
-    accepted the BUILD TREE output (``$LANEX_HOME/tools/GDS3D/linux/GDS3D``,
-    left behind by ``make``). One Remove click then deleted the installed copy,
-    the probe still found the build output, so the card stayed "installed" with
-    only a Remove button — and the next click reported "not found (already
-    removed?)" with no way back to Install. Detection and removal must search
-    the same places.
-
-    Both spellings are tried: the Makefile emits ``GDS3D``, the install copies
-    it as ``gds3d``. Idempotent — nothing left to remove is a success (``ok``
-    with ``already_absent``), never an error the UI can get stuck on.
-    """
-    from . import platform_env
-
-    removed: List[str] = []
-    failed: List[str] = []
-    names = ("gds3d", "GDS3D")
-
-    # User-writable copies: the installed binary AND the build-tree output the
-    # probe would otherwise keep reporting as installed.
-    dirs: List[Path] = [Path.home() / ".local" / "bin"]
-    for d in platform_env.user_bin_dirs():
-        p = Path(d)
-        if p not in dirs:
-            dirs.append(p)
-    for d in dirs:
-        for name in names:
-            target = d / name
-            if not target.is_file():
-                continue
-            try:
-                target.unlink()
-                removed.append(str(target))
-            except OSError as ex:
-                failed.append(f"{target}: {ex}")
-
-    # Privileged system copies (one escalated rm for whatever is present).
-    sys_bins = [Path("/usr/local/bin") / name for name in names]
-    present = [p for p in sys_bins if p.exists()]
-    if present:
-        res = _run_argv(["sudo", "rm", "-f", *[str(p) for p in present]],
-                        label="rm gds3d", key="gds3d")
-        for p in present:
-            if not p.exists():
-                removed.append(str(p))
-            else:
-                failed.append(f"{p}: exit {res.get('rc', '?')}")
-
-    # Verify with the resolver the UI's badge uses — if it still resolves, the
-    # card would say "installed" and we must say so instead of claiming success.
-    leftover = platform_env.resolve_user_bin("gds3d", list(names))
-    if leftover and leftover not in removed:
-        return {"ok": False, "removed": removed, "tried": failed,
-                "reason": f"GDS3D is still on this machine at {leftover} — "
-                          "it wasn't installed by LanEx, so remove it yourself "
-                          "(or take it off $PATH), then click Recheck."}
-
-    if removed and not failed:
-        return {"ok": True, "method": "rm", "key": "gds3d", "removed": removed}
-    if removed:
-        return {"ok": True, "method": "rm", "key": "gds3d", "removed": removed,
-                "warning": "some copies could not be removed: " + "; ".join(failed)}
-    if failed:
-        return {"ok": False, "tried": failed, "reason": "Could not remove the GDS3D binary"}
-    # Nothing anywhere: already gone. Report success so the card flips back to
-    # "Build & install" instead of dead-ending on an error toast.
-    return {"ok": True, "method": "rm", "key": "gds3d", "removed": [],
-            "already_absent": True,
-            "reason": "GDS3D was already removed — nothing left to delete."}
-
-
 def _uninstall_engine_macos(key: str) -> Dict[str, Any]:
     """Remove docker / podman on macOS — the paths the generic map can't.
 
@@ -3882,8 +3419,12 @@ def _uninstall_gtkwave_macos() -> Dict[str, Any]:
 
 def uninstall_tool(key: str) -> Dict[str, Any]:
     """Try to uninstall a tool via pip or system package manager."""
-    if key == "gds3d":
-        return _uninstall_gds3d()
+    from .tools import RETIRED_TOOLS
+
+    if key in RETIRED_TOOLS:
+        # Not a Tools-tab action any more; `lanex --uninstall` still cleans
+        # what an older LanEx put in its own home (controller/uninstall.py).
+        return {"ok": False, "retired": True, "key": key, "reason": RETIRED_TOOLS[key]}
     if key in ("docker", "podman") and sys.platform == "darwin":
         return _uninstall_engine_macos(key)
     if key == "gtkwave" and sys.platform == "darwin":

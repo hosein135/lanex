@@ -34,13 +34,15 @@ def test_klayout_argv_uses_layer_props_when_present():
     assert desktop._build_argv("klayout", "klayout", "/x.gds", {}, True) == ["klayout", "/x.gds"]
 
 
-def test_desktop_tools_include_gds3d_as_3d():
+def test_desktop_tools_no_longer_include_gds3d():
     from lanex.controller import desktop
     tools = {t["key"]: t for t in desktop.available_tools()}
-    assert tools["gds3d"]["kind"] == "3D"
+    # GDS3D was dropped (2026-12-01): the Layout tab draws the 3D view itself.
+    assert "gds3d" not in tools
     assert tools["magic"]["kind"] == "2D"
     # 'available' is just a which() probe — boolean either way, never raises.
-    assert isinstance(tools["gds3d"]["available"], bool)
+    assert isinstance(tools["magic"]["available"], bool)
+    assert desktop.open_in_tool("gds3d", __file__)["ok"] is False
 
 
 def test_pdk_tech_files_never_raises_without_pdk():
@@ -49,12 +51,15 @@ def test_pdk_tech_files_never_raises_without_pdk():
     assert out == {"magicrc": None, "klayout_lyp": None, "root": None}
 
 
-# --- #4: GDS3D guided-install is wired into the installer ---------------------
+# --- GDS3D is no longer installed; an old page or script asking gets one line -
 
-def test_gds3d_known_to_installer():
+def test_retired_gds3d_install_and_remove_answer_plainly():
     from lanex.controller import installer
-    # verify mapping must recognise gds3d (else install_tool would mis-report).
-    assert isinstance(installer._verify_install("gds3d"), bool)
+    for res in (installer.install_tool("gds3d"), installer.uninstall_tool("gds3d")):
+        assert res["ok"] is False and res["retired"] is True
+        assert "Layout tab" in res["reason"]
+    # Nothing was started, so nothing is left "in progress".
+    assert not installer.is_in_progress("gds3d")
 
 
 # --- #3: run-vs-run compare exposes a key-config block ------------------------

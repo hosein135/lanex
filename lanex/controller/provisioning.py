@@ -16,7 +16,6 @@ import importlib.metadata
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -30,7 +29,7 @@ class ProvisioningInputError(ValueError):
     """The build manifest or saved selections are not safe to execute."""
 
 
-_NATIVE_DEFAULTS = ("verilator", "iverilog", "graphviz", "gtkwave", "gds3d")
+_NATIVE_DEFAULTS = ("verilator", "iverilog", "graphviz", "gtkwave")
 
 
 def _read_json(path: str | os.PathLike[str], label: str) -> Dict[str, Any]:
@@ -41,25 +40,6 @@ def _read_json(path: str | os.PathLike[str], label: str) -> Dict[str, Any]:
     if not isinstance(value, dict):
         raise ProvisioningInputError(f"{label} must contain a JSON object")
     return value
-
-
-def _darwin_wrapper_target(path: str) -> Optional[str]:
-    """The app binary a macOS ``gds3d`` wrapper execs, or *path* itself."""
-    try:
-        with open(path, "rb") as handle:
-            head = handle.read(4096).decode("utf-8", "replace")
-    except OSError:
-        return None
-    if not head.startswith("#!"):
-        return path
-    for line in head.splitlines()[1:]:
-        line = line.strip()
-        if line.startswith("exec "):
-            target = line[len("exec "):]
-            if target.endswith(' "$@"'):
-                target = target[: -len(' "$@"')]
-            return target.strip().strip("'\"") or None
-    return None
 
 
 def _is_host_manifest(manifest: Mapping[str, Any]) -> bool:
@@ -93,8 +73,8 @@ def load_plan(
         or not re.fullmatch(r"sha256:[0-9a-fA-F]{64}", image.get("digest", ""))
     ):
         raise ProvisioningInputError("build manifest image reference/digest is invalid")
-    if not re.fullmatch(r"[0-9a-fA-F]{40}", manifest.get("gds3d", {}).get("commit", "")):
-        raise ProvisioningInputError("build manifest GDS3D commit is invalid")
+    # A manifest from an older release may still carry a "gds3d" pin; it is
+    # ignored, like any other field this release does not read.
     if choices is None:
         raw = _read_json(choices_path, "saved selections") if choices_path else {}
         choices = raw.get("choices", raw)
@@ -173,7 +153,14 @@ def load_plan(
     if pdks and not image_selected:
         raise ProvisioningInputError("selected PDKs require the matched flow image")
     native = choices.get("nativeTools", list(_NATIVE_DEFAULTS))
-    if not isinstance(native, list) or not all(x in _NATIVE_DEFAULTS for x in native):
+    if not isinstance(native, list):
+        raise ProvisioningInputError("nativeTools contains an unsupported appliance tool")
+    # Choices saved by an older Setup or install.sh can name a tool LanEx no
+    # longer installs (GDS3D): skip it quietly, the rest of the choice stands.
+    from .tools import RETIRED_TOOLS
+
+    native = [x for x in native if not (isinstance(x, str) and x in RETIRED_TOOLS)]
+    if not all(x in _NATIVE_DEFAULTS for x in native):
         raise ProvisioningInputError("nativeTools contains an unsupported appliance tool")
     return {
         "schema": 1,
@@ -182,8 +169,8 @@ def load_plan(
         # The Linux/macOS terminal installer (scripts/install.sh) makes its
         # manifest from the installed package and marks it so. Its machine is
         # the user's own, not the Windows appliance: Docker may be Docker
-        # Desktop or rootless (another socket), PID 1 may not be systemd, and
-        # macOS runs GDS3D's prebuilt app. Everything else stays as strict.
+        # Desktop or rootless (another socket) and PID 1 may not be systemd.
+        # Everything else stays as strict.
         "host": _is_host_manifest(manifest),
         "engine": engine,
         "image": image_selected,
@@ -252,7 +239,7 @@ def _gtkwave_darwin_probe() -> Dict[str, Any]:
 
 def readiness_report(plan: Mapping[str, Any], *, functional: bool = True) -> Dict[str, Any]:
     """Read-only report for every selected appliance postcondition."""
-    from . import installer, pdk, tools
+    from . import pdk, tools
 
     checks: Dict[str, Any] = {}
     host = bool(plan.get("host"))
@@ -280,61 +267,10 @@ def readiness_report(plan: Mapping[str, Any], *, functional: bool = True) -> Dic
     binary_names = {"graphviz": "dot"}
     for key in plan["nativeTools"]:
         name = binary_names.get(key, key)
-        if key == "gds3d":
-            from . import platform_env
-
-            path = platform_env.resolve_user_bin("gds3d", ["GDS3D"])
-            probe = {
-                "ready": bool(path and os.access(path, os.X_OK)),
-                "path": path,
-                "missing": [] if path else ["gds3d"],
-            }
-        elif key == "gtkwave" and sys.platform == "darwin":
+        if key == "gtkwave" and sys.platform == "darwin":
             probe = _gtkwave_darwin_probe()
         else:
             probe = _binary_probe(name, binary_args.get(key, ("--version",)))
-        if key == "gds3d" and probe.get("ready") and host and sys.platform == "darwin":
-            # macOS installs the repo's prebuilt GDS3D.app behind a wrapper; no
-            # build, so no ldd/headers/Mesa/commit to check. The wrapper must
-            # still point at an app binary that exists.
-            target = _darwin_wrapper_target(str(probe.get("path")))
-            probe["app"] = target
-            probe["ready"] = bool(target and os.access(target, os.X_OK))
-            if not probe["ready"]:
-                probe["missing"] = ["GDS3D.app"]
-        elif key == "gds3d" and probe.get("ready"):
-            path = probe.get("path")
-            probe["linkage"] = (
-                _command_probe(["ldd", str(path)]) if shutil.which("ldd") else {"ready": False}
-            )
-            probe["compiler"] = _binary_probe("g++", ("--version",))
-            missing_headers = installer._missing_gds3d_dev_packages()
-            probe["headers"] = {"ready": not missing_headers, "missingPackages": missing_headers}
-            wanted_commit = plan["manifest"].get("gds3d", {}).get("commit")
-            from . import platform_env
-
-            fonts = platform_env.x11_fixed_fonts_present()
-            mesa = platform_env.mesa_dri_present()
-            probe["runtime"] = {
-                "ready": fonts is True and mesa is True,
-                "x11FixedFonts": fonts,
-                "mesaDri": mesa,
-            }
-            source = platform_env.home() / "tools" / "GDS3D"
-            provenance = _command_probe(["git", "-C", str(source), "rev-parse", "HEAD"])
-            provenance["expected"] = wanted_commit
-            provenance["ready"] = bool(
-                provenance.get("ready") and provenance.get("detail") == wanted_commit
-            )
-            probe["provenance"] = provenance
-            probe["ready"] = bool(
-                probe["linkage"].get("ready")
-                and "not found" not in probe["linkage"].get("detail", "").lower()
-                and probe["compiler"].get("ready")
-                and probe["headers"].get("ready")
-                and probe["runtime"].get("ready")
-                and provenance.get("ready")
-            )
         checks[f"native:{key}"] = probe
 
     engine = plan["engine"]
@@ -466,7 +402,7 @@ _GIB = 1 << 30
 # Relative weights of the finalizer's steps, used only to spread Setup's
 # progress bar honestly: the image and the PDK families are gigabytes of
 # download, a native tool is a minute of apt.
-_STEP_WEIGHTS = {"engine": 3, "native": 1, "gds3d": 3, "image": 30, "pdk": 25}
+_STEP_WEIGHTS = {"engine": 3, "native": 1, "image": 30, "pdk": 25}
 
 
 def _emit_setup_event(event: str, **fields: Any) -> None:
@@ -531,7 +467,7 @@ def finalize(plan: Mapping[str, Any]) -> Dict[str, Any]:
     if engine != "none":
         steps.append((f"engine:{engine}", _STEP_WEIGHTS["engine"]))
     for key in plan["nativeTools"]:
-        steps.append((f"native:{key}", _STEP_WEIGHTS["gds3d" if key == "gds3d" else "native"]))
+        steps.append((f"native:{key}", _STEP_WEIGHTS["native"]))
     if plan["image"]:
         steps.append(("container:image", _STEP_WEIGHTS["image"]))
     for (family, _version) in family_groups:
@@ -642,32 +578,23 @@ def finalize(plan: Mapping[str, Any]) -> Dict[str, Any]:
                             },
                         }
                     )
-    previous_commit = os.environ.get("LANEX_GDS3D_COMMIT")
-    os.environ["LANEX_GDS3D_COMMIT"] = plan["manifest"]["gds3d"]["commit"]
-    try:
-        if not failures:
-            for key in plan["nativeTools"]:
-                if cancel_requested.is_set():
-                    failures.append({"component": f"native:{key}", "cancelled": True})
-                    break
-                if initial["checks"].get(f"native:{key}", {}).get("ready"):
-                    skip_step(f"native:{key}", f"{key} is already installed")
-                    continue
-                label = "Building GDS3D (3D layout viewer)" if key == "gds3d" else f"Installing {key}"
-                begin_step(f"native:{key}", label)
-                announce(key, f"installing and verifying native tool {key}")
-                print(f"  * Installing native tool: {key}...", flush=True)
-                result = installer.install_tool(key)
-                drain()
-                if not result.get("ok"):
-                    failures.append({"component": f"native:{key}", "result": result})
-                    break
-                print(f"  [OK] Native tool ready: {key}", flush=True)
-    finally:
-        if previous_commit is None:
-            os.environ.pop("LANEX_GDS3D_COMMIT", None)
-        else:
-            os.environ["LANEX_GDS3D_COMMIT"] = previous_commit
+    if not failures:
+        for key in plan["nativeTools"]:
+            if cancel_requested.is_set():
+                failures.append({"component": f"native:{key}", "cancelled": True})
+                break
+            if initial["checks"].get(f"native:{key}", {}).get("ready"):
+                skip_step(f"native:{key}", f"{key} is already installed")
+                continue
+            begin_step(f"native:{key}", f"Installing {key}")
+            announce(key, f"installing and verifying native tool {key}")
+            print(f"  * Installing native tool: {key}...", flush=True)
+            result = installer.install_tool(key)
+            drain()
+            if not result.get("ok"):
+                failures.append({"component": f"native:{key}", "result": result})
+                break
+            print(f"  [OK] Native tool ready: {key}", flush=True)
     if not failures and plan["image"] and not cancel_requested.is_set():
         image = plan["manifest"]["image"]
         if initial["checks"].get("container:image", {}).get("ready"):

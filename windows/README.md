@@ -173,7 +173,7 @@ bare `ubuntu:24.04`:
 
 | | |
 |---|---|
-| First provision (`LANEX_SKIP_GDS3D=1`, no image pull) | ~3 min |
+| First provision (no image pull) | ~3 min |
 | Repair — a second run over a working appliance | ~26 s |
 | Provisioned filesystem | ~1.3 GB |
 | Historical baked image (`LANEX_BAKE=1`, before M3 finalization), `gzip -6` | **494 MB** |
@@ -197,7 +197,7 @@ numbers above come from importing a locally baked image on a 2026 laptop.
   signed installer, so it follows code signing rather than leading it.
 - **The ~3 GB toolchain image is not embedded in Setup.** After the private
   appliance boots with systemd, Setup pulls the manifest-pinned digest, installs
-  native support/GDS3D and selected PDK libraries, and refuses to finish until
+  the native support tools and selected PDK libraries, and refuses to finish until
   the strict readiness report passes. The plain-Ubuntu path remains the verified
   fallback; bare and baked imports converge through the same finalizer.
 - **No auto-update** in the launcher: updating means running the new Setup and

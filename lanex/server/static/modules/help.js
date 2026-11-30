@@ -77,7 +77,7 @@ const CATALOG = {
       "Click anything to see what it is: the layer in plain words, its size, and the standard cell it belongs to, with buttons to highlight every copy of that cell or open it in the Cells tab.",
       "Layers: tick layers on and off, Alt-click (or 'only') to see one alone, or use the presets Wiring and Transistors. Cells: every cell type placed, grouped by what it does; click one to highlight all of them. Find: jump to a pin or label by name. Checks: DRC and XOR markers from the run, drawn on the layout; click one to zoom to it.",
       "M measures (rulers snap to straight and 45-degree lines; Alt for any angle), L hides labels, O draws cells as named outlines, [ and ] step through the stages.",
-      "Open in KLayout / OpenROAD GUI / Magic / GDS3D starts the full tool in its own window, inside the LibreLane container when possible. OpenROAD opens the stage on screen. Command copies the LibreLane or KLayout command that does the same from a terminal. Save image writes this view, or the whole chip at 4K or 8K.",
+      "Open in KLayout / OpenROAD GUI / Magic starts the full tool in its own window, inside the LibreLane container when possible. OpenROAD opens the stage on screen. Command copies the LibreLane or KLayout command that does the same from a terminal. Save image writes this view, or the whole chip at 4K or 8K.",
       "Run files, under the viewer, lists every output in final/, shows any design format as text, and renders the Yosys synthesis diagrams.",
     ],
     pitfalls: [

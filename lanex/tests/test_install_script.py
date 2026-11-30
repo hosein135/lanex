@@ -94,7 +94,7 @@ def test_sudo_refusal_guard_present() -> None:
 def test_documented_env_knobs_are_wired() -> None:
     body = INSTALL.read_text()
     for knob in ("LANEX_FROM", "LANEX_REF", "LANEX_SKIP_PULL",
-                 "LANEX_SKIP_GDS3D", "LANEX_NO_PIPX", "LANEX_ASSUME_YES"):
+                 "LANEX_NO_PIPX", "LANEX_ASSUME_YES"):
         assert f"${{{knob}" in body, f"{knob} documented but not read"
 
 
@@ -108,8 +108,8 @@ def test_build_tools_retry_stage_present() -> None:
 
 def test_every_pkg_stage_installs_git() -> None:
     # Regression (round 56): the universal installer dropped git — the old
-    # install-wsl.sh had it — and the in-app GDS3D build then failed on fresh
-    # WSL with "needs: git". Every Linux package stage must offer git.
+    # install-wsl.sh had it. An install from a git URL (LANEX_FROM=git+…)
+    # needs it. Every Linux package stage must offer git.
     body = INSTALL.read_text()
     for stage in ("apt_stage", "dnf_stage", "pacman_stage", "zypper_stage"):
         start = body.index(f"{stage}()")
@@ -129,21 +129,34 @@ def test_every_pkg_stage_installs_gtkwave() -> None:
         assert "gtkwave" in body[start:end], f"{stage} no longer installs gtkwave"
 
 
-def test_gds3d_stage_present_and_skippable() -> None:
-    # GDS3D auto-installs through LanEx's OWN installer (`--install-tool gds3d`,
-    # the Tools-tab code path) so all its foolproofing applies; it must be
-    # best-effort (never a die) and skippable via LANEX_SKIP_GDS3D=1.
+def test_no_gds3d_stage_any_more() -> None:
+    # GDS3D was dropped (2026-12-01): nothing builds, pins or offers it, and
+    # LANEX_SKIP_GDS3D=1 from an old script is simply ignored.
     body = INSTALL.read_text()
-    start = body.index("gds3d_stage()")
-    end = body.index("\n}", start)
-    stage = body[start:end]
-    assert "--install-tool gds3d" in stage
-    assert "LANEX_SKIP_GDS3D" in stage
-    assert 'die "' not in stage, "gds3d_stage must degrade, never die"
-    # Wired into main(), after the launcher exists (verify_install sets it up).
-    main_start = body.index("main() {")
-    assert "gds3d_stage" in body[main_start:]
-    assert body.index("verify_install", main_start) < body.index("gds3d_stage", main_start)
+    assert "gds3d_stage" not in body and "--install-tool gds3d" not in body
+    assert "GDS3D_COMMIT" not in body
+    assert "LANEX_SKIP_GDS3D" not in body
+
+
+def test_saved_choices_from_an_older_install_drop_gds3d(tmp_path: Path) -> None:
+    # A Custom choice saved by an older installer still names gds3d. Loading it
+    # must keep every other choice and quietly leave gds3d out, never fail.
+    import json
+
+    choices = tmp_path / "setup-choices.json"
+    choices.write_text(json.dumps({
+        "schema": 1, "profile": "custom", "engine": "docker", "image": True,
+        "nativeTools": ["verilator", "gds3d", "graphviz"], "pdks": ["sky130A"],
+        "libraries": {}}), encoding="utf-8")
+    py = Path(sys.executable).as_posix()
+    script = (_function("load_choices_file") + "\n" + _function("set_profile") + "\n"
+              + "best_python() { printf '%s' '" + py + "'; }\n"
+              + 'load_choices_file "$1" && printf "%s|%s" "$CH_PROFILE" "$CH_NATIVE"\n')
+    res = subprocess.run([_bash_executable(), "-c", script, "x", choices.as_posix()],
+                         capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+    # (Windows Python ends its lines with CR; the real installer runs on Linux.)
+    assert res.stdout.replace("\r", "") == "custom|verilator graphviz"
 
 
 def test_shim_delegates_to_universal_installer() -> None:

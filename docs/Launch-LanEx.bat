@@ -8,7 +8,7 @@ REM  installs an isolated environment, adds a Start-menu app, and uninstalls
 REM  cleanly. See docs/windows-manual.md and docs/INSTALL.md#windows.
 REM ===========================================================================
 REM  ONE interactive `wsl` invocation is deliberate. Two things break WSLg (the
-REM  WSL GUI/GPU bridge that KLayout / GDS3D / OpenROAD need) if you get it wrong:
+REM  WSL GUI/GPU bridge that KLayout / OpenROAD need) if you get it wrong:
 REM
 REM   1. WSLg only comes up cleanly for an INTERACTIVE shell -> use `bash -ic`,
 REM      never `bash -c`.

@@ -47,11 +47,12 @@ viewer buttons). Both showed the same picture; neither let you look at it.
   labels, cell outlines (cells as named boxes), dark/white background, full
   screen, overview map. Keys on the view: F fits, + −, arrows, M, L, O, [ ],
   3, Esc.
-- **3D.** The layer stack at its real heights (from the PDK's GDS3D process
-  file when installed; evenly spaced otherwise, and the badge says which),
+- **3D.** The layer stack at its real heights (from the layer-stack file LanEx
+  ships for each sky130, gf180mcu and ihp-sg13g2 variant, else the PDK's
+  KLayout 2.5D stack; evenly spaced otherwise, and the badge says which),
   extruded in WebGL. Zoomed in, it shows the area on screen. Height
   exaggeration and "spread layers" (an exploded view) are sliders.
-- **Desktop viewers**: KLayout, OpenROAD GUI, Magic and GDS3D as cards saying
+- **Desktop viewers**: KLayout, OpenROAD GUI and Magic as cards saying
   what each is for and whether it is ready (container, installed, no display,
   not installed). The split button in the run bar remembers the last one.
   OpenROAD opens the database of the stage on screen when the run kept it;
@@ -82,7 +83,8 @@ viewer buttons). Both showed the same picture; neither let you look at it.
   a layer panel.
 - **Tiny Tapeout** (the beginner reference): the chip in 3D and in layers, right
   in the browser, is what newcomers come for.
-- **GDS3D**: the layer stack at real heights, the exploded view.
+- **GDS3D**: the layer stack at real heights, the exploded view. (LanEx used
+  to launch it; since 2026-12-01 the built-in 3D view replaces it.)
 - What users struggle with in the terminal flow: knowing which of four viewers
   to open and why, remembering `--flow OpenInKLayout`/`make gui_final`,
   GUI windows over WSL/X11, and labels that turn a fit view into noise.

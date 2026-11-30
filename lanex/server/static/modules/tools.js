@@ -300,8 +300,7 @@ const CONTAINER_LAUNCHABLE = new Set(["magic", "klayout", "openroad", "netgen"])
 
 // Desktop layout viewers (KLayout / Magic / OpenROAD GUI) as cards. KLayout
 // and Magic ship in the LibreLane container image; the Layout tab launches
-// whichever is installed on the run's GDS. GDS3D's card is painted with the
-// helpers' install logic (renderRecommendedTools) into #viewer-gds3d.
+// whichever is installed on the run's GDS. (Its 3D view is built in.)
 //
 // The status must report BOTH ways a viewer can be usable. `api.desktopTools()`
 // only probes HOST binaries, so a container-only KLayout/Magic — the normal
@@ -365,7 +364,7 @@ export async function renderDesktopViewers(info) {
   root.querySelectorAll(".ct-open").forEach((b) => wireOpen(b));
 }
 
-// Helpers (iverilog, graphviz, gtkwave) and the GDS3D viewer. Native installs
+// Helpers (iverilog, graphviz, gtkwave). Native installs
 // use the shared escalating installer — if a system package needs sudo, the
 // user is prompted for a password in the launch terminal (handled globally by
 // app.js's installer_info banner).
@@ -377,20 +376,12 @@ const HELPERS = {
   gtkwave: { use: "RTL IDE › Open in GTKWave",
     what: "Desktop waveform viewer for your simulations. The IDE's built-in viewer works without it." },
 };
-let _desktop = {};
 
 async function renderRecommendedTools(info) {
   if (typeof document === "undefined" || !document) return;
   const root = document.getElementById("recommended-tools");
   if (!root) return;
   const byKey = Object.fromEntries((info.tools || []).map((t) => [t.key, t]));
-  let desktop = {};
-  try {
-    desktop = Object.fromEntries(((await api.desktopTools()).tools || []).map((t) => [t.key, t]));
-  } catch (_e) {}
-  if (typeof document === "undefined" || !document) return;
-  _desktop = desktop;
-  const gds3d = desktop.gds3d;
 
   const helperCard = (t) => {
     if (!t) return "";
@@ -420,29 +411,6 @@ async function renderRecommendedTools(info) {
 
   root.innerHTML = helperCard(byKey.iverilog) + helperCard(byKey.graphviz) + helperCard(byKey.gtkwave);
 
-  const g = document.getElementById("viewer-gds3d");
-  if (g) {
-    const have = !!(gds3d && gds3d.available);
-    g.innerHTML = cardHtml({
-      id: "tl-viewer-gds3d", name: "GDS3D", inst: have,
-      status: have ? "ready" : "off", state: have ? "Installed" : "Not installed",
-      what: "Fly through the real layer stack in 3D: metals, vias and devices at their heights. Built from source once (a few minutes).",
-      use: "Layout › See it in 3D",
-      ver: have ? "installed" : "optional",
-      action: have ? "" : act("Install", "", "id='btn-install-gds3d'", { title: "Builds GDS3D from source. Progress is in the Logs panel." }),
-      menu: have ? [menuItem("Remove GDS3D", "", "id='btn-remove-gds3d'", { danger: true })] : [],
-      sub: have ? "" :
-        "<details class='tl-manual'><summary>Manual build (if the one-click build can't run)</summary>" +
-        "<p class='hint'>GDS3D has no pre-packaged distribution; the OpenGL binary is compiled once locally. <strong>Install handles this automatically</strong>. These commands are for systems without a standard package manager or root access.</p>" +
-        "<pre class='code'>sudo apt-get install -y git build-essential libx11-dev libxmu-dev libxi-dev libgl1-mesa-dev libglu1-mesa-dev freeglut3-dev\n" +
-        "git clone https://github.com/trilomix/GDS3D\n" +
-        "cd GDS3D/linux &amp;&amp; make\n" +
-        "sudo cp GDS3D /usr/local/bin/gds3d</pre>" +
-        "<p class='hint'>Fedora/RHEL: <code>sudo dnf install -y libX11-devel mesa-libGL-devel mesa-libGLU-devel freeglut-devel gcc-c++ make git</code>. Arch: <code>sudo pacman -S --needed libx11 mesa glu freeglut base-devel git</code>. macOS: the automated install uses the prebuilt <code>mac/GDS3D.app</code> (Intel binary; Apple Silicon needs Rosetta 2). Windows: download the prebuilt binary from the GDS3D site, then reopen this tab.</p>" +
-        "</details>",
-    });
-  }
-
   root.querySelectorAll(".rec-install").forEach((b) =>
     b.addEventListener("click", async () => {
       state.installJobs[b.dataset.key] = true;
@@ -464,43 +432,6 @@ async function renderRecommendedTools(info) {
       } catch (ex) { toast.show(label + " remove error: " + (ex.message || ex), "error"); }
       renderTools();
     }));
-  document.getElementById("btn-install-gds3d")?.addEventListener("click", async (e) => {
-    const btn = e.currentTarget;
-    btn.disabled = true; btn.textContent = "Building…";
-    try {
-      const r = await requestJob("gds3d", () => api.installTool("gds3d"));
-      if (r && r.duplicate) return;
-      if (r && r.in_progress) toast.show("GDS3D compilation already in progress. Check the Logs panel.", "info");
-      else if (r && r.ok === false) toast.show(r.guidance || r.error || "Build could not start. Follow the manual build steps instead.", "warn");
-      else toast.show("GDS3D build started. Progress is in the Logs panel.", "success");
-    } catch (ex) {
-      toast.show("Could not start GDS3D build: " + (ex.message || ex), "error");
-    }
-    btn.disabled = false; btn.textContent = "Install";
-  });
-  document.getElementById("btn-remove-gds3d")?.addEventListener("click", async () => {
-    closeMenus();
-    if (!(await confirmDialog({ title: "Remove GDS3D", danger: true, confirmText: "Remove",
-      body: "Removes the GDS3D binary and its build folder. Your projects and run results are kept. You can rebuild it any time from this card." }))) return;
-    try {
-      const r = await api.uninstallTool("gds3d");
-      if (r && r.ok && r.already_absent) {
-        toast.show("GDS3D was already removed", "info");
-      } else if (r && r.ok) {
-        toast.show("GDS3D removed", "info");
-        renderLogs.append({ payload: { message: "✓ GDS3D removed (" + (r.removed || []).join(", ") + ")" } });
-      } else {
-        toast.show("GDS3D remove failed: " + ((r && r.reason) || "unknown"), "error");
-        renderLogs.append({ payload: { message: "✗ GDS3D remove: " + ((r && r.reason) || "unknown"), level: "ERROR" } });
-      }
-    } catch (ex) {
-      toast.show("GDS3D remove error: " + (ex.message || ex), "error");
-    }
-    // Re-probe the whole tab (fresh=true bypasses the server status caches) —
-    // re-rendering from the stale `info` this closure captured is how a removed
-    // GDS3D kept showing "installed + Remove" and no way back to Install.
-    renderTools(true);
-  });
 }
 
 // ------------------------------------------------------------------ page chrome
@@ -614,7 +545,7 @@ const RECOMMENDED_KEYS = new Set(["iverilog", "graphviz", "gtkwave"]);
 // Everything that needs the user, from the /api/tools facts alone.
 // Each item: { key, tone: "fail"|"warn"|"busy"|"info", title, detail,
 // fix?: { label, id, sel? } (the button on the page it clicks), show (element id) }.
-export function attentionItems(info, { runMode = "container", installJobs = {}, pulling = false, desktop = {} } = {}) {
+export function attentionItems(info, { runMode = "container", installJobs = {}, pulling = false } = {}) {
   const i = info || {};
   const c = i.container || {};
   const pdk = i.pdk || {};
@@ -727,9 +658,6 @@ export function attentionItems(info, { runMode = "container", installJobs = {}, 
         title: t.label + " is not installed", detail: "Optional. Used by " + ((HELPERS[t.key] || {}).use || "LanEx") + ".",
         fix: (Array.isArray(t.install_recipe) || t.install_recipe) ? { label: "Install", id: "tl-helper-" + t.key, sel: ".rec-install" } : null });
   }
-  if (desktop && desktop.gds3d && !desktop.gds3d.available)
-    items.push({ key: "gds3d", tone: "info", show: "tl-viewer-gds3d", title: "GDS3D is not installed",
-      detail: "Optional. Used by Layout › See it in 3D.", fix: { label: "Install", id: "btn-install-gds3d" } });
   return items;
 }
 
@@ -757,7 +685,7 @@ function paintSummary(info) {
   if (!sum || !list || !list.querySelectorAll) return;
   const items = attentionItems(info, {
     runMode: state.runMode, installJobs: state.installJobs || {},
-    pulling: !!(_pull.active || (info.container && info.container.pulling)), desktop: _desktop,
+    pulling: !!(_pull.active || (info.container && info.container.pulling)),
   }).concat(sysAttention());
   const head = readiness(items);
   const c = info.container || {};
@@ -846,7 +774,7 @@ function revealRow(id) {
 }
 
 // go("tools", {item}) — item is a component key ("docker", "image", "sky130A",
-// "klayout", "iverilog", "gds3d", "yosys"…) or an element id.
+// "klayout", "iverilog", "yosys"…) or an element id.
 let _pendingItem = null;
 export function focusTools(params = {}) {
   _pendingItem = params.item || null;

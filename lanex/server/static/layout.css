@@ -421,8 +421,8 @@ body.theme-light .lx-note-k { color: var(--accent); }
 .lx-desk-h { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 14px; margin-bottom: var(--s-3); }
 .lx-desk-h h3 { margin: 0; font-size: 17px; color: var(--text-strong); }
 .lx-desk-h p { margin: 0; font-size: 13.5px; }
-.lx-desk-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s-3); }
-@media (max-width: 1360px) { .lx-desk-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* Three viewers: three across is never narrower than four were above 1360 px. */
+.lx-desk-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-3); }
 .lx-dcard {
   position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0;
   padding: var(--s-4) var(--s-4) var(--s-3);

@@ -86,7 +86,7 @@ def home() -> Path:
          (warn-logged) so an existing install isn't stranded.
       3. ``~/.lanex`` — the new default. If it doesn't exist yet but the old
          ``~/.librelane-gui`` does, the old dir is used (keeps known-designs.json
-         and the GDS3D tool tree working without a manual migration).
+         and the rest of its state working without a manual migration).
     """
     env_new = os.environ.get("LANEX_HOME")
     if env_new:
@@ -150,7 +150,7 @@ def wsl_gl_env(base: Optional[Dict[str, str]] = None) -> Dict[str, str]:
     Under WSL the GPU is a paravirtualized passthrough (``/dev/dxg`` via the
     dxgkrnl/VAIL D3D12 bridge). After the Windows host sleeps or its graphics
     driver resets (TDR), WSLg silently degrades from VAIL to RAIL "copy mode" and
-    a strictly hardware-GL app — GDS3D, KLayout, the OpenROAD GUI — **deadlocks on
+    a strictly hardware-GL app — KLayout, the OpenROAD GUI — **deadlocks on
     X11 window mapping** (the blank/frozen window). Forcing the Mesa software
     rasterizer (llvmpipe) makes the tool render through the CPU and never touch the
     flaky vGPU, so it works regardless of the WSLg transport state. A layout/3D
@@ -183,7 +183,7 @@ def wsl_gui_env(base: Optional[Dict[str, str]] = None) -> Dict[str, str]:
     the surface maps but never presents — a blank window that exists only in the
     taskbar, its title suffixed ``[WARN: COPY MODE]``, and clicking it does
     nothing. Every tool that works reliably on WSL (KLayout/Qt, Magic/Tk,
-    GDS3D/GL, OpenROAD/Qt) talks X11/XWayland — so pin GTK (and any future
+    OpenROAD/Qt) talks X11/XWayland — so pin GTK (and any future
     Wayland-default Qt6 build) to that same known-good transport. The trailing
     fallback entries mean a system with no X11 at all still gets a window rather
     than an abort. GTK2 ignores ``GDK_BACKEND``; native Linux/macOS are
@@ -338,9 +338,8 @@ def viewer_scale_env(base: Optional[Dict[str, str]] = None,
       exact size; icons and padding at the nearest whole step.
     * ``XCURSOR_SIZE`` so the pointer over a viewer is not a speck.
 
-    Tk (Magic, Netgen) has no such variable; see :func:`tk_scale_tcl`. GDS3D
-    draws with fixed X11 bitmap fonts and cannot be scaled. A group the base
-    env already sets is left untouched.
+    Tk (Magic, Netgen) has no such variable; see :func:`tk_scale_tcl`. A
+    group the base env already sets is left untouched.
     """
     env: Dict[str, str] = dict(base) if base else {}
     s = viewer_scale() if scale is None else scale
@@ -418,7 +417,7 @@ def mesa_dri_present() -> Optional[bool]:
     """Best-effort: are Mesa's DRI drivers (incl. llvmpipe/swrast) installed?
 
     A fresh minimal WSL/Ubuntu ships **without** ``libgl1-mesa-dri``. Then no GL
-    renderer exists at all: a native GL viewer (GDS3D, KLayout) hangs or crashes
+    renderer exists at all: a native GL viewer (KLayout) hangs or crashes
     with a blank window, and forcing ``LIBGL_ALWAYS_SOFTWARE=1`` cannot help
     because llvmpipe itself IS one of these missing drivers. Returns ``True``
     when a driver is found, ``False`` when we can positively tell they're absent,
@@ -559,19 +558,15 @@ def ensure_darwin_path() -> None:
 def user_bin_dirs() -> list:
     """Well-known install dirs the GUI drops tools into that may be off ``$PATH``.
 
-    A one-click install (e.g. the GDS3D source build) writes to ``~/.local/bin``,
-    and the GDS3D build tree lives under ``$LANEX_HOME/tools/GDS3D``. The
-    server's own ``$PATH`` often doesn't include ``~/.local/bin`` (it isn't on a
-    fresh login shell's PATH until re-login), so a freshly installed tool would
+    A user-level install writes to ``~/.local/bin``. The server's own ``$PATH``
+    often doesn't include it (it isn't on a fresh login shell's PATH until
+    re-login), so a freshly installed tool would
     look "not installed". These dirs are searched as a fallback. POSIX-oriented
     (Linux/WSL/macOS — where these builds land); harmless elsewhere.
     """
     user = os.path.expanduser("~")
-    gui_home = str(home())
     return [
         os.path.join(user, ".local", "bin"),
-        os.path.join(gui_home, "tools", "GDS3D", "linux"),
-        os.path.join(gui_home, "tools", "GDS3D", "mac"),
     ]
 
 
@@ -582,7 +577,7 @@ def resolve_user_bin(name: str, alts: Optional[list] = None,
     First tries :func:`usable_which` (so a Windows ``.exe`` on the WSL ``/mnt/c``
     PATH is ignored), then the :func:`user_bin_dirs` fallbacks for a tool a
     one-click install placed off ``$PATH``. Tries *name* then each of *alts*
-    (e.g. ``gds3d`` then ``GDS3D`` — the Makefile emits the capitalised name).
+    (a tool whose binary goes by more than one name).
     Returns an absolute path or ``None``.
     """
     candidates = [name, *(alts or [])]
@@ -648,40 +643,6 @@ def has_controlling_tty() -> bool:
     else:
         os.close(fd)
         return True
-
-
-def x11_fixed_fonts_present() -> Optional[bool]:
-    """Best-effort: are the legacy X11 ``-misc-fixed-`` bitmap fonts installed?
-
-    GDS3D dereferences a NULL when it requests the classic ``fixed`` font and it
-    is absent (a fresh WSL/Ubuntu ships none), segfaulting the instant its window
-    opens. The fix is the ``xfonts-base`` package. Returns ``True`` when the fonts
-    look present, ``False`` when they look missing, ``None`` when we can't tell
-    (so callers never block on an uncertain probe). Linux only.
-    """
-    if not sys.platform.startswith("linux"):
-        return None
-    # `xset q` lists the X font path; if the misc dir with fonts.dir is on it and
-    # populated, the fixed fonts are available. Fall back to the on-disk package
-    # location when xset isn't around.
-    misc_dirs = [
-        "/usr/share/fonts/X11/misc",
-        "/usr/share/X11/fonts/misc",
-        "/usr/lib/X11/fonts/misc",
-    ]
-    for d in misc_dirs:
-        try:
-            fonts_dir = os.path.join(d, "fonts.dir")
-            if os.path.isfile(fonts_dir):
-                with open(fonts_dir, "r", encoding="utf-8", errors="ignore") as fh:
-                    if "fixed" in fh.read():
-                        return True
-        except OSError:
-            continue
-    # The misc dirs exist on the system but none advertises `fixed` → missing.
-    if any(os.path.isdir(d) for d in misc_dirs):
-        return False
-    return None
 
 
 def dns_ok(host: str = _DNS_PROBE_HOST, timeout: float = 4.0) -> Optional[bool]:

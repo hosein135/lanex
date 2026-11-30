@@ -29,7 +29,7 @@ Gates (HARD unless noted):
          per-leg design dir + run tag out of path values
   G7     per-leg honesty floor: flow finished, no failed step, non-empty GDS,
          metrics.json parses (enforced inside each leg runner)
-  G8     the exact GDS a layout viewer (KLayout/Magic/GDS3D) would open for each
+  G8     the exact GDS a layout viewer (KLayout/Magic) would open for each
          leg is a real, non-empty, valid GDSII — proves correct layout output
          reaches the tools, and catches an empty/truncated hand-off
 
@@ -282,7 +282,7 @@ def harvest(design: Path, tag: str, leg: str) -> Dict[str, Optional[str]]:
         f"{sha}  {gds[0].stat().st_size}  {gds[0].name}\n", encoding="utf-8")
 
     # G8 data: validate the EXACT GDS the GUI's layout viewers would open (the
-    # file handed to KLayout/Magic/GDS3D), so CI proves a real, drawable layout
+    # file handed to KLayout/Magic), so CI proves a real, drawable layout
     # reaches the tools — not an empty/truncated one. Done here while runs/ still
     # exists (it's deleted below); the verdict rides in leg_meta to gate G8.
     view = layout_probe.viewer_gds_status(run_dir)

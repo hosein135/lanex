@@ -14,7 +14,8 @@ What happens by default:
 
 * removed: LanEx's home (``~/.lanex``: settings, logs, browser profile, tools
   it built, the venv of a venv-fallback install), its download cache, the
-  desktop shortcut and a GDS3D link that points into LanEx's home;
+  desktop shortcut and the ``gds3d`` command an older LanEx made for the
+  GDS3D it built in its home;
 * kept, and said where: the projects folder (your designs);
 * asked about (or ``--remove-pdks`` / ``--remove-image`` / ``--all``): the PDKs
   (``~/.ciel`` is shared with any other LibreLane on the computer) and the
@@ -28,7 +29,9 @@ this refuses and points there.
 
 from __future__ import annotations
 
+import filecmp
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -97,13 +100,57 @@ def _cache_dir() -> Path:
     return pdkfeed.cache_dir("x", "y").parent.parent   # ~/.cache/lanex
 
 
-def _gds3d_link(lanex_homes: List[Path]) -> Optional[Path]:
-    link = Path.home() / ".local" / "bin" / "gds3d"
-    if not link.is_symlink():
+def _wrapper_target(path: Path) -> Optional[Path]:
+    """The program a two-line ``#!/bin/sh`` + ``exec <program> "$@"`` script
+    runs, or None for anything else (a bigger script, a binary)."""
+    try:
+        if path.stat().st_size > 4096:
+            return None
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if len(lines) != 2 or not lines[0].startswith("#!"):
         return None
     try:
-        target = Path(os.readlink(link))
-    except OSError:
+        words = shlex.split(lines[1])
+    except ValueError:
+        return None
+    if len(words) != 3 or words[0] != "exec" or words[2] != "$@":
+        return None
+    return Path(words[1])
+
+
+def _gds3d_link(lanex_homes: List[Path]) -> Optional[Path]:
+    """``~/.local/bin/gds3d`` when an older LanEx made it, else None.
+
+    LanEx no longer installs GDS3D, but an older one built it in
+    ``$LANEX_HOME/tools/GDS3D`` and put a ``gds3d`` command next to the
+    user's other commands: a symlink into that folder, on macOS a two-line
+    wrapper script that execs the app inside it, on Linux a copy of the
+    binary it built there. Only those are LanEx's to remove; a ``gds3d``
+    the user installed some other way is left alone."""
+    link = Path.home() / ".local" / "bin" / "gds3d"
+    if link.is_symlink():
+        try:
+            target: Optional[Path] = Path(os.readlink(link))
+        except OSError:
+            return None
+    elif link.is_file():
+        target = _wrapper_target(link)
+        if target is None:
+            # The Linux build copied its binary here: LanEx's only when it is
+            # byte for byte the one still in LanEx's build folder.
+            for h in lanex_homes:
+                for name in ("GDS3D", "gds3d"):
+                    built = h / "tools" / "GDS3D" / "linux" / name
+                    try:
+                        if built.is_file() and filecmp.cmp(link, built, shallow=False):
+                            return link
+                    except OSError:
+                        continue
+            return None
+    else:
         return None
     if not target.is_absolute():
         target = link.parent / target
@@ -129,7 +176,7 @@ def footprint() -> List[Dict[str, Any]]:
                   "action": "remove"})
     link = _gds3d_link(homes)
     if link:
-        items.append({"key": "gds3d", "path": str(link), "label": "GDS3D command link",
+        items.append({"key": "gds3d", "path": str(link), "label": "gds3d command (from an older LanEx)",
                       "action": "remove"})
     for p in shortcut.existing_paths():
         items.append({"key": "shortcut", "path": str(p), "label": "desktop shortcut",

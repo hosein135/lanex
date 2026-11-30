@@ -3002,7 +3002,7 @@ def _final_odb(run_dir: "Path") -> Optional["Path"]:
 def h_open_in_tool(handler: Any) -> None:
     """Launch an EDA tool on a run file, on the HOST or inside the CONTAINER.
 
-    ``location:"host"`` (default) uses the user's native KLayout/Magic/GDS3D via
+    ``location:"host"`` (default) uses the user's native KLayout/Magic via
     ``desktop.py``. ``location:"container"`` runs the tool inside the
     version-matched LibreLane image (KLayout/Magic/OpenROAD/Netgen) with X11
     forwarding — this is the fix for a host Magic too old for the PDK techfile.
@@ -5787,7 +5787,7 @@ def _final_gds(run_dir: Path) -> Optional[Path]:
 # on passing data to a klayout ``-r`` script via argv, which klayout consumes
 # itself (IndexError in the script), so they never worked. The Layout tab now
 # uses the flow's already-rendered KLayout PNG plus "Open in desktop tool"
-# (KLayout/Magic/GDS3D via controller/desktop.py) — see viewer2d.js/viewer3d.js.
+# (KLayout/Magic via controller/desktop.py) — see viewer2d.js/viewer3d.js.
 
 
 def _custom_cells_dir(handler: Any) -> Optional[str]:

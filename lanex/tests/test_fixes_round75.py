@@ -23,13 +23,10 @@ server whose working directory it never chose:
     SPM example: [Errno 13] Permission denied:
     '/mnt/c/Program Files/LanEx/spm_example'", and a file picker offering that
     same dead end as "Current dir".
-  * #2 — GDS3D's toolchain. A missing compiler returned a copy-paste apt command
-    "then click Build again", i.e. a hand-off to a terminal the Windows
-    installer promises the user will never see — while the very next apt call in
-    the same function proved the machinery to install it was already there. Plus
-    the reason that call would have failed anyway: the appliance image bake
-    deletes ``/var/lib/apt/lists/*``, so an install with no index refresh dies
-    with "Unable to locate package".
+  * #2 — apt's index. The appliance image bake deletes ``/var/lib/apt/lists/*``,
+    so an install with no index refresh dies with "Unable to locate package".
+    (The other half of #2, GDS3D's build toolchain, went with GDS3D on
+    2026-12-01.)
 
 Pure stdlib — no EDA tools, no container engine, no apt, no live run.
 """
@@ -206,16 +203,7 @@ def test_windows_launcher_starts_the_server_in_the_home_dir():
     assert src.count('"bash", "-ic"') == 1
 
 
-# --------------------------------------------------------- #2 GDS3D toolchain
-def test_missing_build_tools_map_to_apt_packages():
-    assert installer._gds3d_toolchain_packages(["git"]) == ["git"]
-    assert installer._gds3d_toolchain_packages(["make"]) == ["build-essential"]
-    # One package covers make AND the compiler — asking for it twice is apt's job.
-    assert installer._gds3d_toolchain_packages(
-        ["git", "make", "a C++ compiler"]) == ["git", "build-essential"]
-    assert installer._gds3d_toolchain_packages([]) == []
-
-
+# --------------------------------------------------------------- #2 apt index
 def test_apt_install_refreshes_an_empty_index(monkeypatch, tmp_path):
     # The appliance ships with /var/lib/apt/lists/* deleted (the image bake), so
     # a plain `apt-get install` dies with "Unable to locate package".
@@ -226,7 +214,7 @@ def test_apt_install_refreshes_an_empty_index(monkeypatch, tmp_path):
     calls: list = []
     monkeypatch.setattr(installer, "_run_argv",
                         lambda argv, **kw: calls.append(argv) or {"ok": True, "rc": 0})
-    installer._apt_install(["build-essential"], label="x", key="gds3d")
+    installer._apt_install(["build-essential"], label="x", key="tool")
     assert [c for c in calls if "update" in c], "no apt update before the install"
     assert calls[0][-1] == "update"
     assert calls[1][-1] == "build-essential"
@@ -245,7 +233,7 @@ def test_apt_install_skips_the_refresh_when_the_index_is_there(monkeypatch, tmp_
     calls: list = []
     monkeypatch.setattr(installer, "_run_argv",
                         lambda argv, **kw: calls.append(argv) or {"ok": True, "rc": 0})
-    installer._apt_install(["git"], label="x", key="gds3d")
+    installer._apt_install(["git"], label="x", key="tool")
     assert len(calls) == 1 and "install" in calls[0]
 
 
@@ -267,7 +255,7 @@ def test_apt_install_retries_once_on_a_stale_index(monkeypatch, tmp_path):
         return {"ok": True, "rc": 0}
 
     monkeypatch.setattr(installer, "_run_argv", fake)
-    res = installer._apt_install(["build-essential"], label="x", key="gds3d")
+    res = installer._apt_install(["build-essential"], label="x", key="tool")
     assert res["ok"] is True
     assert [("update" in c) for c in calls] == [False, True, False]
 
@@ -282,7 +270,7 @@ def test_apt_install_sets_a_fetch_timeout(monkeypatch, tmp_path):
     calls: list = []
     monkeypatch.setattr(installer, "_run_argv",
                         lambda argv, **kw: calls.append(argv) or {"ok": True, "rc": 0})
-    installer._apt_install(["git"], label="x", key="gds3d")
+    installer._apt_install(["git"], label="x", key="tool")
     argv = calls[0]
     assert "Acquire::http::Timeout=30" in argv
     assert "Acquire::Retries=3" in argv
@@ -373,7 +361,7 @@ def test_sudo_takes_the_tty_only_when_a_password_is_needed(monkeypatch):
 
     monkeypatch.setattr(installer.subprocess, "Popen", fake_popen)
     installer._run_argv(["sudo", "apt-get", "install", "-y", "git"],
-                        label="x", key="gds3d")
+                        label="x", key="tool")
     assert not on_tty, "took the invisible-tty path despite passwordless sudo"
     assert piped, "no subprocess was started at all"
     if os.name == "posix":
@@ -381,67 +369,3 @@ def test_sudo_takes_the_tty_only_when_a_password_is_needed(monkeypatch):
         assert piped[0].get("start_new_session") is True, \
             "child shares our process group — cancel would kill the server"
 
-
-def _stub_gds3d_env(monkeypatch, present: set):
-    """Pretend to be a Debian host where only *present* commands exist."""
-    monkeypatch.setattr(installer.sys, "platform", "linux")
-    monkeypatch.setattr(installer.shutil, "which",
-                        lambda name, *a, **kw: ("/usr/bin/" + name) if name in present else None)
-    monkeypatch.setattr(installer, "detect_environment", lambda: {"apt": True})
-    monkeypatch.setattr(installer, "_missing_gds3d_dev_packages", lambda: [])
-    monkeypatch.setattr(installer, "_x11_fixed_fonts_missing", lambda: False)
-    from lanex.controller import platform_env
-    monkeypatch.setattr(platform_env, "mesa_dri_present", lambda: True)
-    monkeypatch.setattr(installer, "_verify_install", lambda key: True)
-
-
-def test_gds3d_installs_its_own_toolchain_instead_of_asking_for_a_terminal(
-        monkeypatch, tmp_path):
-    present: set = set()          # no git, no make, no compiler
-    _stub_gds3d_env(monkeypatch, present)
-    installed: list = []
-
-    def fake_apt(packages, *, label, key):
-        installed.append(list(packages))
-        present.update({"git", "make", "g++"})     # apt did its job
-        return {"ok": True, "rc": 0}
-
-    monkeypatch.setattr(installer, "_apt_install", fake_apt)
-    monkeypatch.setattr(installer, "_run_argv",
-                        lambda argv, **kw: {"ok": True, "rc": 0})
-    monkeypatch.setattr(installer.Path, "home", staticmethod(lambda: tmp_path))
-    (tmp_path / ".local" / "bin").mkdir(parents=True)
-    (tmp_path / ".local" / "bin" / "gds3d").write_bytes(b"")
-
-    res = installer._install_gds3d()
-    assert installed, "the toolchain was never installed — still a hand-off"
-    assert "build-essential" in installed[0] and "git" in installed[0]
-    assert res["ok"] is True
-
-
-def test_gds3d_reports_honestly_when_the_toolchain_install_fails(monkeypatch):
-    present: set = set()
-    _stub_gds3d_env(monkeypatch, present)
-    # apt runs and fails: nothing appears, so say so — and do NOT start a build
-    # that cannot compile.
-    monkeypatch.setattr(installer, "_apt_install",
-                        lambda pkgs, **kw: {"ok": False, "rc": 100})
-    ran: list = []
-    monkeypatch.setattr(installer, "_run_argv",
-                        lambda argv, **kw: ran.append(argv) or {"ok": True, "rc": 0})
-    res = installer._install_gds3d()
-    assert res["ok"] is False
-    assert "a C++ compiler" in res["guidance"]
-    assert not ran, "a build was attempted with no compiler"
-
-
-def test_gds3d_without_apt_is_still_honest(monkeypatch):
-    # The bundled LibreLane image (Nix base, no apt): nothing to auto-install
-    # with, so don't print Debian instructions that will never apply.
-    monkeypatch.setattr(installer.sys, "platform", "linux")
-    monkeypatch.setattr(installer.shutil, "which", lambda name, *a, **kw: None)
-    monkeypatch.setattr(installer, "detect_environment", lambda: {"apt": False})
-    res = installer._install_gds3d()
-    assert res["ok"] is False
-    assert "not bundled in this image" in res["guidance"]
-    assert "apt-get" not in res["guidance"]
