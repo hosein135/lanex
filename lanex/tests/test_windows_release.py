@@ -95,9 +95,13 @@ def test_candidate_version_is_bound_to_numeric_and_text_pe_fields() -> None:
     workflow = WORKFLOW.read_text(encoding="utf-8")
     inno = (REPO / "windows/installer/lanex.iss").read_text(encoding="utf-8")
     assert '"LANEX_VER_BUILD=$build"' in workflow
-    assert "-ver-build ${{ env.LANEX_VER_BUILD }}" in workflow
-    assert '"/DAppVersion=${{ env.LANEX_VERSION }}"' in workflow
-    assert '"/DAppVersionNumeric=${{ env.LANEX_VERSION_NUM }}"' in workflow
+    # Read as environment variables, never pasted in with ${{ }} (zizmor:
+    # template-injection).
+    assert "-ver-build $env:LANEX_VER_BUILD" in workflow
+    assert "-file-version $env:LANEX_VERSION" in workflow
+    assert "-product-version $env:LANEX_VERSION" in workflow
+    assert '"/DAppVersion=$env:LANEX_VERSION"' in workflow
+    assert '"/DAppVersionNumeric=$env:LANEX_VERSION_NUM"' in workflow
     assert "FileVersionRaw.ToString() -ne $env:LANEX_VERSION_NUM" in workflow
     assert "ProductVersion.Trim() -ne $env:LANEX_VERSION" in workflow
     assert "VersionInfoVersion={#AppVersionNumeric}" in inno
