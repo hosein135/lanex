@@ -47,7 +47,8 @@ tool. It is an independent project, not affiliated with or endorsed by LibreLane
 - A session: pick or create a design (a design folder with RTL and a config), choose
   PDK/SCL, run the flow (container engine by default), watch the pipeline, then
   inspect runs, analytics, verification (DRC/LVS/antenna/timing), layout viewers
-  (KLayout, Magic, OpenROAD GUI, GDS3D) and compare or sweep configurations (DSE).
+  (the in-app 2D and 3D view; KLayout, Magic, OpenROAD GUI) and compare or sweep
+  configurations (DSE).
 - The appliance may be offline. Every asset (fonts, icons, scripts) ships locally.
 - Screens: design for browser viewports of **1280 CSS px wide and up** (a 1080p
   laptop at 125–150% Windows scaling), scaling cleanly to 1440p and 4K. Narrower

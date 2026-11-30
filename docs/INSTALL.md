@@ -60,7 +60,7 @@ files the starter libraries need (323 MB). On a slower connection, add the
 download time.
 
 **The profiles** on the Configure page: **Recommended** (Docker, the LibreLane
-image, Verilator, Icarus Verilog, Graphviz, GTKWave, GDS3D and SKY130A with
+image, Verilator, Icarus Verilog, Graphviz, GTKWave and SKY130A with
 its starter libraries: everything the examples need), **Custom** (pick tools,
 PDK families and variants), **Minimal** (LanEx only; add tools and PDKs later
 from the Tools tab) and **Complete** (every supported tool and PDK: SKY130A
@@ -190,7 +190,7 @@ or a LanEx shell), LanEx lists it and asks first: **Yes** quits, **No** reopens 
 window. Your projects and finished runs are kept either way.
 
 **About that shell.** You should never need it. LanEx installs its own
-toolchains — including the compiler GDS3D is built with — and every supported
+toolchains and every supported
 action is a button in the cockpit; anything that tells you to open a terminal and
 run `sudo apt-get install …` is a bug in LanEx, not a step. The menu item exists
 for the case *past* that: a package LanEx has no button for, a `git clone` of
@@ -355,7 +355,7 @@ curl -fsSL https://raw.githubusercontent.com/lanex-eda/lanex/main/scripts/instal
 
 In a terminal it opens an interactive installer with the Windows Setup's
 choices: **Recommended** (Docker, the version-matched LibreLane image pinned by
-digest, Verilator, Icarus Verilog, GTKWave, Graphviz, GDS3D and sky130A),
+digest, Verilator, Icarus Verilog, GTKWave, Graphviz and sky130A),
 **Custom** (pick the engine, each tool, each PDK and extra libraries),
 **Minimal** (the app only) or **Complete** (every tool and PDK). It shows the
 download and disk size first, asks for your sudo password once, then installs
@@ -384,7 +384,7 @@ LibreLane image if Docker or Podman is already there.
 | `LANEX_UNPINNED=1` | newest compatible Python packages instead of the tested pins (librelane and ciel stay exact) |
 | `LANEX_NO_UI=1` | plain output even in a terminal |
 | `LANEX_ASCII=1` / `NO_COLOR=1` | no Unicode glyphs / no colour in the interactive installer |
-| `LANEX_SKIP_PULL=1`, `LANEX_SKIP_GDS3D=1` | skip the image pre-pull / GDS3D in the plain (no profile) path |
+| `LANEX_SKIP_PULL=1` | skip the image pre-pull in the plain (no profile) path |
 | `LANEX_NO_PIPX=1` | install into `~/.lanex/venv` instead of pipx |
 
 The tested package versions are `windows/setup/constraints.txt` at the same
@@ -457,7 +457,7 @@ stitch two rows together.
 
 ```bash
 # 1. system packages a fresh/minimal image is missing
-sudo apt update && sudo apt install -y pipx python3-venv git xfonts-base libgl1 libgl1-mesa-dri libegl1
+sudo apt update && sudo apt install -y pipx python3-venv git libgl1 libgl1-mesa-dri libegl1
 # 2. put pipx-installed commands on your PATH (future shells AND this one)
 pipx ensurepath; export PATH="$HOME/.local/bin:$PATH"
 # 3. install LanEx straight from the repo tarball (no git needed;
@@ -557,7 +557,7 @@ silently if you later move or delete the clone).
 <td>Tools tab → <b>Install the toolchain (recommended)</b>. One click pulls the version-matched LibreLane container image; keep the <b>Container</b> engine selected and you're done — zero native tool installs.<br><br><b>No Docker or Podman?</b> The same card installs one for you first, then pulls the image, all in one go. It uses your system's own signed packages (<code>apt install podman</code> or <code>docker.io</code>; <code>dnf install podman</code> or <code>moby-engine</code> on Fedora) and never pipes a script to root; on macOS it installs Docker Desktop or podman through Homebrew, which checks every download (podman <i>including</i> its one-time <code>podman machine</code> VM setup). Without Homebrew it shows the vendor's own download page and the steps instead of installing an unchecked download, and Docker Desktop's subscription agreement is yours to read and accept in Docker's own window; LanEx never accepts it for you; you confirm the password prompt in your terminal (on macOS, a native password dialog). After installing, LanEx <b>starts</b> the engine and waits for it — an installed-but-not-running engine gets a one-click <b>Start</b> on the runtime card.</td></tr>
 
 <tr><td><b>Recommended extras</b><br><sub>optional niceties</sub></td>
-<td>The Tools tab's <b>Recommended extra tools</b> group one-click-installs <b>Icarus Verilog</b> (RTL simulation in the IDE), <b>Graphviz</b> (synthesis schematics), <b>GTKWave</b> (the RTL IDE's "Open in GTKWave" desktop waveform viewer — launched with the simulation's signals already on screen), and <b>GDS3D</b> (3D layout viewer — built from source on Linux with all its X11/GL dependencies handled; on macOS the prebuilt app from the GDS3D repo is installed, which on Apple Silicon runs under Rosetta 2: <code>softwareupdate --install-rosetta</code>). The one-line installer sets up GTKWave and GDS3D for you automatically (skip with <code>LANEX_SKIP_GDS3D=1</code>); a failed extra never blocks the install — retry any time from the Tools tab, or headlessly with <code>lanex --install-tool gds3d</code> / <code>lanex --install-tool gtkwave</code>. System packages that need <code>sudo</code> prompt for your password in the launch terminal — LanEx never asks for your password in the browser.</td></tr>
+<td>The Tools tab's <b>Recommended extra tools</b> group one-click-installs <b>Icarus Verilog</b> (RTL simulation in the IDE), <b>Graphviz</b> (synthesis schematics) and <b>GTKWave</b> (the RTL IDE's "Open in GTKWave" desktop waveform viewer — launched with the simulation's signals already on screen). The 3D view of the chip is built into the Layout tab, so there is nothing to install for it. The one-line installer sets up GTKWave for you automatically; a failed extra never blocks the install — retry any time from the Tools tab, or headlessly with <code>lanex --install-tool gtkwave</code>. System packages that need <code>sudo</code> prompt for your password in the launch terminal — LanEx never asks for your password in the browser.</td></tr>
 </table>
 
 ### Updating LanEx
@@ -702,8 +702,8 @@ sudo rm -f /usr/local/bin/lanex     # only if the installer made this symlink
 If the installer added a `PATH` line for `~/.local/bin` to your `~/.bashrc` /
 `~/.zshrc`, delete that line too (harmless if left).
 
-**2 · Remove LanEx's data** (settings, saved cells/macros overlays, the built
-GDS3D copy, the image digest lock, the app-window profile):
+**2 · Remove LanEx's data** (settings, saved cells/macros overlays, the image
+digest lock, the app-window profile, and a GDS3D an older LanEx built):
 
 ```bash
 rm -rf ~/.lanex ~/.cache/lanex
@@ -828,7 +828,7 @@ install command.
 </details>
 
 <details>
-<summary><b>A desktop tool (GDS3D / KLayout / OpenROAD GUI / GTKWave) opens a blank window, hangs, or the title says <code>[WARN: COPY MODE]</code> (WSL)</b></summary>
+<summary><b>A desktop tool (KLayout / OpenROAD GUI / GTKWave) opens a blank window, hangs, or the title says <code>[WARN: COPY MODE]</code> (WSL)</b></summary>
 
 Four known causes, all handled or handleable:
 
@@ -871,8 +871,7 @@ enlarges the fonts for Magic and Netgen (Tk has no variable), and
 `XCURSOR_SIZE`. Apps re-render at the larger size, so text stays sharp, and
 nothing global changes (no `.wslgconfig`, no `wsl --shutdown`). Native Linux
 desktops keep their own scale settings, which container launches now inherit.
-GDS3D draws with fixed X11 bitmap fonts and a fixed 1024x768 window, so it is
-not scaled; maximize it. Override with `LANEX_VIEWER_SCALE=1.5` (or `150`),
+Override with `LANEX_VIEWER_SCALE=1.5` (or `150`),
 or turn scaling off with `LANEX_VIEWER_SCALE=1`. Your own `GDK_SCALE` /
 `QT_SCALE_FACTOR` always win.
 </details>
@@ -967,17 +966,6 @@ affects the interactive desktop viewers launched from the container.
 </details>
 
 <details>
-<summary><b>GDS3D on macOS: install fails with <code>make: *** No targets specified</code>, or it won't launch on Apple Silicon</b></summary>
-
-The GDS3D repo's `mac/` directory has no Makefile — older LanEx versions tried
-`make` there and failed exactly like that; current LanEx installs the prebuilt
-`GDS3D.app` the repo ships instead (update LanEx if you still see the make
-error). That binary is Intel-only: on Apple Silicon install Rosetta 2 once —
-`softwareupdate --install-rosetta --agree-to-license` — or the launch fails
-with `Bad CPU type in executable`.
-</details>
-
-<details>
 <summary><b>"Open in GTKWave" says GTKWave isn't installed, or nothing opens</b></summary>
 
 The RTL IDE's **GTKWave** button launches the desktop GTKWave on the last
@@ -1047,22 +1035,19 @@ instead of forcing a fresh multi-GB download. You do **not** need to delete
 </details>
 
 <details>
-<summary><b>The GDS3D card still says "installed" after Remove, and clicking Remove again says the binary isn't found</b></summary>
+<summary><b>Where did GDS3D go?</b></summary>
 
-Fixed in current LanEx. Older versions removed GDS3D from `~/.local/bin` and
-`/usr/local/bin` but the "installed" probe **also** accepted the build output
-`make` leaves in the source tree, so the card never went back to **Build &
-install** and the second Remove reported `GDS3D binary not found in
-~/.local/bin or /usr/local/bin (already removed?)` about a binary the same
-page was calling installed. On an affected install, delete the leftover
-yourself and click **Recheck**:
+LanEx no longer installs or opens GDS3D (since December 2026): it has had no
+upstream changes since August 2024 and its macOS build is Intel-only. The
+Layout tab's own **3D** view shows the same layer stack at real heights, in
+the browser, with nothing to install. A GDS3D an older LanEx built is left
+where it is and still works on its own; `lanex --uninstall` removes it (the
+`gds3d` command and `~/.lanex/tools/GDS3D`), or by hand:
 
 ```bash
-rm -f ~/.local/bin/gds3d ~/.lanex/tools/GDS3D/linux/GDS3D
+rm -f ~/.local/bin/gds3d
+rm -rf ~/.lanex/tools/GDS3D
 ```
-
-The source tree itself can stay — a re-install re-links it instead of cloning
-again.
 </details>
 
 <details>
@@ -1076,20 +1061,15 @@ container image** instead. A host install is optional (`klayout.de`, or conda
 </details>
 
 <details>
-<summary><b>GDS3D (3D view) reports "no process/tech file found" for a non-sky130 PDK</b></summary>
+<summary><b>The 3D view says "Generic heights" for my PDK</b></summary>
 
-GDS3D renders the layer stack from a per-PDK **process/tech file** (`-p`). It
-ships example files for a few PDKs (sky130, sg13g2) but **not gf180mcu** and not
-every PDK. KLayout and Magic (2D) still work — they read the layer properties
-straight from the PDK. For 3D on an unsupported PDK, drop a matching GDS3D tech
-file named after the PDK into:
-
-```
-~/.lanex/tools/GDS3D/techfiles/<pdk>.txt
-```
-
-then reopen the GDS in GDS3D. (2D KLayout/Magic layer colours are resolved from
-the PDK automatically — no extra file needed.)
+The Layout tab's 3D view stacks the layers at their real heights from a
+per-PDK layer-stack file. LanEx ships one for every variant of sky130,
+gf180mcu and ihp-sg13g2; for another PDK it uses the PDK's own KLayout 2.5D
+stack (`libs.tech/klayout/tech/d25/*.lyd25`) when the PDK has one. With
+neither, the layers are evenly spaced in their real order and the badge says
+so. 2D views are not affected: KLayout and Magic read the layer properties
+straight from the PDK.
 </details>
 
 <details>
