@@ -15,12 +15,20 @@
 # version: it checks everything, keeps going after a failure so one run reports
 # every problem, and says which ones failed.
 #
-# Deliberately NOT checked: that the Docker daemon is running. provision.sh
-# never starts it — there is no systemd in a container and none yet in a
-# freshly imported distro. The daemon coming up on the first real boot is a WSL
-# behaviour, verified by hand against windows/README.md's matrix.
+# The Docker daemon check needs a running daemon: provision.sh never starts
+# it, so provision-e2e starts dockerd by hand first (the stand-in for the
+# distro's first systemd boot).
+#
+# LANEX_BAKE=1 (the bake-rootfs job, same switch provision.sh reads) checks a
+# shared template rather than one user's appliance, so two checks flip:
+#   * the identity marker must be ABSENT: Setup writes it per install, and a
+#     template that carried one would give every user the same identity;
+#   * the daemon is not checked: the bake container has no systemd and no
+#     privileges, and the daemon starting on first boot is provision-e2e's job.
+# Before this switch every tag's bake failed on exactly these two checks.
 set -u
 
+BAKE="${LANEX_BAKE:-0}"
 APP_USER="${LANEX_USER:-lanex}"
 ENGINE="docker"
 if [ -f "${LANEX_SETUP_CHOICES:-}" ] && command -v python3 >/dev/null 2>&1; then
@@ -48,12 +56,20 @@ check "passwordless sudo works"        "runuser -l '$APP_USER' -c 'sudo -n true'
 check "wsl.conf: systemd = true"       "grep -Eq '^systemd *= *true' /etc/wsl.conf"
 check "wsl.conf: default = $APP_USER"  "grep -Eq '^default *= *$APP_USER' /etc/wsl.conf"
 check "wsl.conf: interop enabled"      "grep -Eq '^enabled *= *true' /etc/wsl.conf"
-check "appliance identity marker"      "grep -q '\"installId\"' /etc/lanex/appliance.json"
+if [ "$BAKE" = "1" ]; then
+    check "baked template carries no install identity" "test ! -e /etc/lanex/appliance.json"
+else
+    check "appliance identity marker"  "grep -q '\"installId\"' /etc/lanex/appliance.json"
+fi
 case "$ENGINE" in
     docker)
         check "docker is installed"            "command -v docker"
         check "$APP_USER is in the docker group" "id -nG '$APP_USER' | grep -qw docker"
-        check "the docker daemon answers"      "timeout 60 docker info >/dev/null 2>&1"
+        if [ "$BAKE" = "1" ]; then
+            printf 'SKIP  the docker daemon answers (baked template: no systemd until first boot)\n'
+        else
+            check "the docker daemon answers"  "timeout 60 docker info >/dev/null 2>&1"
+        fi
         ;;
     podman) check "podman is installed" "command -v podman" ;;
     none) ok "engine: none (minimal profile)" ;;
