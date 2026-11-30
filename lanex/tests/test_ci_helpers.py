@@ -453,3 +453,25 @@ def test_api_e2e_names_the_files_a_run_changed():
     assert "added: new.txt" in msg and "changed: config.yaml" in msg and "removed" not in msg
     assert api_e2e.tree_change(before, before) == "no per-file difference"
     assert ".lanex" in api_e2e._NOT_SOURCES and "runs" in api_e2e._NOT_SOURCES
+
+
+def test_api_e2e_start_flow_waits_out_busy_and_names_a_refusal(monkeypatch):
+    """A 200 from /api/run/start is not a start since v2: busy is waited out,
+    anything else not started fails at once with LanEx's own reason."""
+    sys.path.insert(0, str(_SC))
+    try:
+        import api_e2e
+    finally:
+        sys.path.remove(str(_SC))
+    monkeypatch.setattr(api_e2e.time, "sleep", lambda s: None)
+    replies = iter([(200, {"ok": False, "started": False, "busy": True, "reason": "one at a time"}),
+                    (200, {"ok": True, "started": True, "tag": "t"})])
+    monkeypatch.setattr(api_e2e, "http", lambda *a, **k: next(replies))
+    assert api_e2e.start_flow({"tag": "t"}, "t run")["started"] is True
+    monkeypatch.setattr(api_e2e, "http", lambda *a, **k: (
+        200, {"ok": False, "started": False, "config_check": {"problems": ["no clock"]}}))
+    with pytest.raises(AssertionError, match="no clock"):
+        api_e2e.start_flow({"tag": "t"}, "t run")
+    monkeypatch.setattr(api_e2e, "http", lambda *a, **k: (409, "Another flow is running"))
+    with pytest.raises(AssertionError, match="409"):
+        api_e2e.start_flow({"tag": "t"}, "t run")

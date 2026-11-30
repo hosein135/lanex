@@ -222,11 +222,37 @@ def poll_flow_done(timeout: float) -> Dict[str, Any]:
     return d
 
 
-def start_run(tag: str, overrides: Dict[str, Any]) -> Tuple[int, Any]:
-    body = {"tag": tag,
+def run_body(tag: str, overrides: Dict[str, Any]) -> Dict[str, Any]:
+    return {"tag": tag,
             "overrides": {"PDK": PDK, "STD_CELL_LIBRARY": SCL, **overrides},
             "sources": [], "extras": [], "mode": "full", "run_mode": "container"}
-    return http("POST", "/api/run/start", body)
+
+
+def start_run(tag: str, overrides: Dict[str, Any]) -> Tuple[int, Any]:
+    """One raw POST /api/run/start (E8 checks the refusal itself)."""
+    return http("POST", "/api/run/start", run_body(tag, overrides))
+
+
+def start_flow(body: Dict[str, Any], what: str, busy_wait: float = 300.0) -> Dict[str, Any]:
+    """POST /api/run/start until LanEx really starts the run, and return its reply.
+
+    Since v2 a 200 is not proof of a start: the reply says started: false and
+    why (busy, a config check waiting for "Run anyway", a PDK mismatch...).
+    Busy is waited out the way a person waits for the running flow to end
+    (after a crash restart LanEx watches the killed run for a while before it
+    calls it interrupted). Anything else fails HERE with LanEx's own reason,
+    instead of later as a missing resolved.json."""
+    deadline = time.time() + busy_wait
+    while True:
+        s, d = http("POST", "/api/run/start", body)
+        ok = isinstance(d, dict) and d.get("ok") is not False and d.get("started", True) is not False
+        if s == 200 and ok:
+            return d
+        if s == 200 and isinstance(d, dict) and d.get("busy") and time.time() < deadline:
+            print(f"[e2e] {what}: LanEx is busy ({d.get('reason')}); waiting", flush=True)
+            time.sleep(10)
+            continue
+        raise AssertionError(f"{what} did not start: {s} {d}")
 
 
 def run_tags() -> List[str]:
@@ -304,8 +330,7 @@ def case_e1_canary() -> str:
     t.start()
     time.sleep(2)
 
-    s, d = start_run("canary", {"FP_CORE_UTIL": 41, "PL_TARGET_DENSITY_PCT": 47})
-    assert s == 200, f"run/start → {s} {d}"
+    start_flow(run_body("canary", {"FP_CORE_UTIL": 41, "PL_TARGET_DENSITY_PCT": 47}), "canary run")
     # E8 rides inside E1's running window.
     CTX.e8_result = start_run("conc2", {})
 
@@ -469,8 +494,7 @@ def case_e7_three_state() -> str:
 
 def case_e3_cancel_kills() -> str:
     assert not docker_ps(), f"pre-existing containers: {docker_ps()}"
-    s, d = start_run("cancelkill", {})
-    assert s == 200, f"run/start → {s} {d}"
+    start_flow(run_body("cancelkill", {}), "cancelkill run")
     assert wait_for(lambda: bool(docker_ps()), 300, 2, "flow container up"), \
         "container never appeared"
     time.sleep(10)  # let a couple of steps write
@@ -495,8 +519,7 @@ def case_e3_cancel_kills() -> str:
     assert count2 == count, f"steps kept appearing after cancel ({count}→{count2})"
 
     # Post-cancel startability: a fresh run must start (and cancel) cleanly.
-    s, d = start_run("postcancel", {})
-    assert s == 200, f"post-cancel run/start refused: {s} {d}"
+    start_flow(run_body("postcancel", {}), "post-cancel run")
     time.sleep(5)
     http("POST", "/api/run/cancel")
     assert wait_for(lambda: not docker_ps(), 30, 1, "post-cancel cleanup")
@@ -544,8 +567,7 @@ def case_e10_crash_restart(server: Server) -> str:
         _s, st = http("GET", "/api/run/status")
         return isinstance(st, dict) and st.get("running") is False
     assert wait_for(_idle, 60, 2, "runner idle before E10"), "runner busy from a previous case"
-    s, d = start_run("crashy", {})
-    assert s == 200, f"run/start → {s} {d}"
+    start_flow(run_body("crashy", {}), "crashy run")
     assert wait_for(lambda: bool(docker_ps()), 300, 2, "flow container up")
     time.sleep(10)
     server.kill9()
@@ -619,8 +641,7 @@ def case_e11_custom_cell_macro() -> str:
             "overrides": {"PDK": PDK, "STD_CELL_LIBRARY": SCL},
             "sources": [], "extras": [], "mode": "full", "run_mode": "container",
             "to": "Verilator.Lint"}
-    s, d = http("POST", "/api/run/start", body)
-    assert s == 200, f"run/start → {s} {d}"
+    start_flow(body, "macrocheck run")
     status = poll_flow_done(FLOW_TIMEOUT)
     failed = {k: v for k, v in (status.get("step_statuses") or {}).items()
               if v == "failed"}
@@ -714,8 +735,7 @@ def case_e13_run_identity() -> str:
                               "FP_CORE_UTIL": util},
                 "sources": [], "extras": [], "mode": "full",
                 "run_mode": "container", "to": "Verilator.Lint"}
-        s, d = http("POST", "/api/run/start", body)
-        assert s == 200, f"{tag} start → {s} {d}"
+        start_flow(body, f"{tag} run")
         status = poll_flow_done(600)
         failed = {k: v for k, v in (status.get("step_statuses") or {}).items()
                   if v == "failed"}
