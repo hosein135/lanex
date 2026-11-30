@@ -581,8 +581,15 @@ def check_tools(ctx: Dict[str, Any]) -> Dict[str, Any]:
         which = platform_env.usable_which      # never a Windows .exe on WSL's PATH
     except Exception:
         which = shutil.which
-    for name in ("verilator", "iverilog", "gtkwave", "dot"):
+    for name in ("verilator", "iverilog", "dot"):
         have[name] = bool(which(name))
+    # GTKWave through the shared check: on a Mac LanEx's own build is off PATH,
+    # and the old GTKWave app's launcher on PATH does not run.
+    try:
+        from . import gtkwave_mac
+        have["gtkwave"] = bool(gtkwave_mac.resolve())
+    except Exception:
+        have["gtkwave"] = bool(which("gtkwave"))
     missing = [k for k, v in have.items() if not v]
     label = {"dot": "Graphviz", "iverilog": "Icarus Verilog", "gtkwave": "GTKWave",
              "verilator": "Verilator"}

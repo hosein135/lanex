@@ -462,6 +462,21 @@ def test_doctor_tools_check_no_longer_asks_for_gds3d(monkeypatch):
     assert r["status"] == "info" and "GDS3D" not in r["summary"]
 
 
+def test_doctor_counts_lanex_gtkwave_build_on_mac(monkeypatch):
+    """On a Mac LanEx's own GTKWave build is off PATH and the old GTKWave app's
+    Perl launcher on PATH does not run: the doctor asks gtkwave_mac, as the
+    Tools tab and the installer do."""
+    from lanex.controller import gtkwave_mac, platform_env
+
+    monkeypatch.setattr(platform_env, "usable_which", lambda n, path=None: f"/usr/bin/{n}")
+    monkeypatch.setattr(gtkwave_mac, "resolve", lambda: "/Users/x/.lanex/tools/gtkwave/bin/gtkwave")
+    assert doctor.check_tools({})["data"]["gtkwave"] is True
+    # A broken launcher on PATH: usable_which finds it, resolve() refuses it.
+    monkeypatch.setattr(gtkwave_mac, "resolve", lambda: None)
+    r = doctor.check_tools({})
+    assert r["data"]["gtkwave"] is False and "GTKWave" in r["summary"]
+
+
 def test_settings_saves_at_once_lose_nothing(home):
     """installer's settings.json read-change-write holds platform_env.SETTINGS_LOCK
     and writes through its own temp file + os.replace (security review)."""
