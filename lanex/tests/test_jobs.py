@@ -1233,3 +1233,16 @@ def test_queue_events_carry_slim_jobs(tmp_path):
     assert sw["spec"]["overrides"] == {"A": 1}
     # The full form is still GET /api/queue's.
     assert "command" in full["jobs"][0]
+
+
+def test_job_ids_never_collide(monkeypatch):
+    """A sweep queues dozens of jobs within one second; their ids must differ.
+    With 16 random bits, 60 jobs in a second shared an id about 1 time in 37
+    (seen as test_queue_events_carry_slim_jobs failing on CI)."""
+    ids = [jobs.new_job_id() for _ in range(5000)]
+    assert len(set(ids)) == len(ids)
+    # And an id already taken is never handed out, whatever the dice say.
+    rolls = iter(["aaaaaaaa", "aaaaaaaa", "bbbbbbbb"])
+    monkeypatch.setattr(jobs.secrets, "token_hex", lambda n: next(rolls))
+    first = jobs.new_job_id()
+    assert jobs.new_job_id([first]) != first

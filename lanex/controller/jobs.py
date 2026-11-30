@@ -19,7 +19,7 @@ any change is recorded in ``.claude/audit-phases/design/LANE-1-design.md``.
 
 Job (one entry of ``queue.json`` ``jobs``, and of ``GET /api/queue`` ``jobs``)
 ------------------------------------------------------------------------------
-``id``            "j-20261126-104512-3f2a" (unique, never reused)
+``id``            "j-20261126-104512-3f2a91c0" (unique, never reused)
 ``design_dir``    the project folder (absolute, resolved)
 ``group``         a sweep or study id, or None. ``/api/queue/remove {group}``
                   removes every waiting job of the group.
@@ -166,8 +166,15 @@ def now_iso() -> str:
         return time.strftime("%Y-%m-%dT%H:%M:%S")
 
 
-def new_job_id() -> str:
-    return "j-" + time.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(2)
+def new_job_id(taken: Iterable[str] = ()) -> str:
+    """A job id no job in *taken* has. 32 random bits per second: with 16, a
+    sweep queuing 60 points within one second gave two jobs the same id about
+    one time in 37, and then updates and removals hit the wrong job."""
+    taken = set(taken)
+    while True:
+        jid = "j-" + time.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(4)
+        if jid not in taken:
+            return jid
 
 
 def design_key(design_dir: Any) -> str:
@@ -1079,7 +1086,7 @@ class Scheduler:
                  label: Optional[str], origin: Optional[str]) -> Dict[str, Any]:
         spec = dict(spec or {})
         return {
-            "id": new_job_id(), "design_dir": design_dir, "group": group, "kind": kind,
+            "id": new_job_id(j["id"] for j in self._all_jobs()), "design_dir": design_dir, "group": group, "kind": kind,
             "label": label or label_for(spec, kind), "origin": origin or ("sweep" if kind == "point" else "lanex"),
             "spec": spec, "state": "queued", "reason": "", "seq": 0.0,
             "queued_at": now_iso(), "started_at": None, "ended_at": None,
@@ -1149,7 +1156,8 @@ class Scheduler:
         """The config check a start runs, without starting (before queueing)."""
         if not self._launcher:
             return {"ok": True}, 200
-        j = self._new_job(design_key(design_dir), spec, kind=kind, group=None, label=None, origin=None)
+        with self._lock:
+            j = self._new_job(design_key(design_dir), spec, kind=kind, group=None, label=None, origin=None)
         return self._launcher(j, None, None, True)
 
     # ---------------------------------------------------------------- launch
