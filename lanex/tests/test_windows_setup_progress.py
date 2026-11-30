@@ -76,6 +76,10 @@ def test_appliance_installs_gui_runtime_and_x11_profile_before_first_launch() ->
 
 def test_run_argv_kills_a_stalled_download_and_reports_it(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(installer, "_net_rx_bytes", lambda: 1000)  # no traffic at all
+    # Nor disk writes: the guard counts 16 MB written anywhere on the machine
+    # as "still unpacking", and on a busy CI runner the other tests' writes
+    # kept this silent download alive for the full 60 s.
+    monkeypatch.setattr(installer, "_disk_written_bytes", lambda: 0)
     argv = [sys.executable, "-c", "import time; time.sleep(60)"]
     started = time.time()
     result = installer._run_argv(argv, label="silent download", key="test:stall",
