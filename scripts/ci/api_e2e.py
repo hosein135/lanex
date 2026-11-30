@@ -263,6 +263,25 @@ class Ctx:
 CTX = Ctx()
 
 
+# What a run may write in a project folder: its runs, and LanEx's own state
+# (.lanex/queue.json, the per-project run queue since v2). Everything else is
+# the user's design and must come out of a run byte-identical.
+_NOT_SOURCES = ["runs", ".lanex"]
+
+
+def tree_change(before: List[str], after: List[str]) -> str:
+    """Which files a run added, removed or changed, from two manifests."""
+    def by_path(rows: List[str]) -> Dict[str, str]:
+        return {r.split("  ", 2)[-1]: r for r in rows}
+    b, a = by_path(before), by_path(after)
+    added = sorted(set(a) - set(b))
+    removed = sorted(set(b) - set(a))
+    changed = sorted(k for k in set(a) & set(b) if a[k] != b[k])
+    parts = [f"{name}: {', '.join(paths[:8])}" for name, paths in
+             (("added", added), ("removed", removed), ("changed", changed)) if paths]
+    return "; ".join(parts) or "no per-file difference"
+
+
 def case_e1_canary() -> str:
     design = WORK / "spm_canary"
     if design.exists():
@@ -271,7 +290,7 @@ def case_e1_canary() -> str:
     with open(design / "src" / "spm.v", "a", encoding="utf-8") as fh:
         fh.write("// CANARY_MARKER_ci_e2e\n")
     CTX.canary_design = design
-    CTX.hash_before = manifest(str(design), exclude=["runs"])
+    CTX.hash_before = manifest(str(design), exclude=_NOT_SOURCES)
 
     s, d = http("POST", "/api/set-design-dir", {"path": str(design)})
     assert s == 200, f"set-design-dir → {s} {d}"
@@ -306,8 +325,8 @@ def case_e1_canary() -> str:
             got_num = None
         assert got_num == want, f"{key} override lost: {got!r} (want {want})"
 
-    after = manifest(str(design), exclude=["runs"])
-    assert after == CTX.hash_before, "design tree changed outside runs/"
+    after = manifest(str(design), exclude=_NOT_SOURCES)
+    assert after == CTX.hash_before,         "design tree changed outside runs/ and .lanex/: " + tree_change(CTX.hash_before, after)
 
     gds = sorted(CTX.run_dir.glob("final/**/*.gds"))
     assert gds and gds[0].stat().st_size > 0, "no non-empty GDS"
@@ -489,9 +508,19 @@ def case_e3_cancel_kills() -> str:
 
 
 def case_e8_concurrency() -> str:
+    """A second Run click during a run must not start a second flow. Since v2
+    the job queue answers 200 {ok: false, started: false, busy: true, reason}
+    (the page then offers Add to queue); before it, a 4xx. Either is a
+    refusal; what is checked is that nothing started."""
     s, d = CTX.e8_result
-    assert s == 400, f"second run/start during a run → {s} (want 400): {d}"
-    return f"second start rejected with 400: {str(d)[:80]}"
+    refused_4xx = 400 <= s < 500
+    refused_busy = (s == 200 and isinstance(d, dict) and d.get("busy") is True
+                    and d.get("started") is False and d.get("ok") is False)
+    assert refused_4xx or refused_busy, f"second run/start during a run → {s}: {d}"
+    if refused_busy:
+        assert d.get("running") == 1, f"busy reply counts {d.get('running')} running flows, want 1: {d}"
+    assert not (CTX.canary_design / "runs" / "conc2").exists(), "the refused run still made a run folder"
+    return f"second start refused ({s}): {str(d.get('reason') if isinstance(d, dict) else d)[:80]}"
 
 
 def case_e9_spaces_guard() -> str:

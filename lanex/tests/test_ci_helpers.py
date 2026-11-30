@@ -438,3 +438,18 @@ def test_release_tag_must_match_app_version(tag, app, ok):
     err = release_version.check(tag, app)
     assert (err is None) == ok, err
     assert release_version.app_version("dist/lanex-2.0.0.dev1-py3-none-any.whl") == "2.0.0.dev1"
+
+
+def test_api_e2e_names_the_files_a_run_changed():
+    """E1's canary failure says which files changed, not just that some did."""
+    sys.path.insert(0, str(_SC))
+    try:
+        import api_e2e
+    finally:
+        sys.path.remove(str(_SC))
+    before = ["aa  10  src/spm.v", "bb  20  config.yaml"]
+    after = ["aa  10  src/spm.v", "cc  21  config.yaml", "dd  5  new.txt"]
+    msg = api_e2e.tree_change(before, after)
+    assert "added: new.txt" in msg and "changed: config.yaml" in msg and "removed" not in msg
+    assert api_e2e.tree_change(before, before) == "no per-file difference"
+    assert ".lanex" in api_e2e._NOT_SOURCES and "runs" in api_e2e._NOT_SOURCES
