@@ -42,8 +42,11 @@ If you turn on branch protection, require that one check.
 ## CodeQL (`codeql.yml`)
 
 GitHub's security scanner over the Python server, the browser UI, the Go
-launcher and the workflows. Findings land in the Security tab under Code
-scanning; the run only goes red when the analysis itself cannot run.
+launcher and the workflows (the test suite and vendored files are left out).
+Findings land in the Security tab under Code scanning. On a pull request
+GitHub adds a "CodeQL" check that fails when the change brings in a new high
+or critical alert: fix it, or dismiss it there with a reason if it is a false
+positive.
 
 ## Differential (`differential.yml`)
 

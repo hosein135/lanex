@@ -1,6 +1,7 @@
 # CodeQL: GitHub's security scanner over everything LanEx ships. Findings go
-# to the repository's Security tab (Code scanning), not to a red X here: the
-# run itself fails only when the analysis cannot run.
+# to the repository's Security tab (Code scanning). These jobs fail only when
+# the analysis cannot run; on a pull request GitHub adds its own "CodeQL"
+# check, which fails when the change brings in a new high or critical alert.
 #
 #   python                 the server, controller and CLI (injection, path
 #                          traversal, unsafe subprocess and file handling)
@@ -8,7 +9,8 @@
 #   go                     the Windows launcher (LanEx.exe)
 #   actions                these workflows (injection, excessive permissions)
 #
-# The UI's vendor/ folder (ECharts etc.) is third-party and left out.
+# Left out: the UI's vendor/ folder (ECharts etc., third-party) and the test
+# suite (not shipped).
 name: CodeQL
 
 on:
@@ -56,9 +58,14 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
+          # The test suite is not shipped (pyproject excludes it from the
+          # wheel), and its asserts read like sanitisers to CodeQL: a test
+          # that a message contains "https://brew.sh" was flagged as URL
+          # sanitisation on its first run.
           config: |
             paths-ignore:
               - lanex/server/static/vendor
+              - lanex/tests
               - build
               - dist
 
