@@ -241,6 +241,13 @@ def _gtkwave_darwin_probe() -> Dict[str, Any]:
     return result
 
 
+def _optional_native(plan: Mapping[str, Any], key: str) -> bool:
+    """GTKWave is optional on the person's own machine (install.sh): a failure
+    there is reported, never the reason the rest is not installed. The Windows
+    appliance keeps every selected tool strict."""
+    return key == "gtkwave" and bool(plan.get("host"))
+
+
 def readiness_report(plan: Mapping[str, Any], *, functional: bool = True) -> Dict[str, Any]:
     """Read-only report for every selected appliance postcondition."""
     from . import pdk, tools
@@ -275,6 +282,8 @@ def readiness_report(plan: Mapping[str, Any], *, functional: bool = True) -> Dic
             probe = _gtkwave_darwin_probe()
         else:
             probe = _binary_probe(name, binary_args.get(key, ("--version",)))
+        if _optional_native(plan, key):
+            probe["optional"] = True
         checks[f"native:{key}"] = probe
 
     engine = plan["engine"]
@@ -397,7 +406,9 @@ def readiness_report(plan: Mapping[str, Any], *, functional: bool = True) -> Dic
                 "compile": compile_probe,
                 "run": run_probe,
             }
-    ready = all(bool(item.get("ready")) for item in checks.values())
+    # An optional check (GTKWave on the person's own machine) is reported but
+    # never makes the install as a whole "not ready".
+    ready = all(bool(item.get("ready") or item.get("optional")) for item in checks.values())
     return {"schema": 1, "ready": ready, "checks": checks}
 
 
@@ -595,6 +606,13 @@ def finalize(plan: Mapping[str, Any]) -> Dict[str, Any]:
             print(f"  * Installing native tool: {key}...", flush=True)
             result = installer.install_tool(key)
             drain()
+            if not result.get("ok") and _optional_native(plan, key):
+                # A waveform viewer must not cost the person the toolchain
+                # image and the PDKs: say so, and carry on.
+                why = result.get("reason") or result.get("error") or "it did not install"
+                print(f"note: {key} was not set up: {str(why).splitlines()[0][:200]} "
+                      "Everything else continues; add it later in Tools.", flush=True)
+                continue
             if not result.get("ok"):
                 failures.append({"component": f"native:{key}", "result": result})
                 break

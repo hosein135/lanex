@@ -625,3 +625,65 @@ def test_image_pull_skips_socket_check_only_when_asked(monkeypatch: pytest.Monke
         "ghcr.io/librelane/librelane:3.0.4", digest, require_local_socket=False
     )
     assert host["ok"] is True
+
+
+def _gtkwave_plan(tmp_path: Path, *, host: bool) -> dict:
+    manifest = _manifest()
+    if host:
+        manifest["source"] = {"kind": "install.sh"}
+    plan = provisioning.load_plan(
+        _write(tmp_path, manifest),
+        choices={"profile": "custom", "engine": "none", "image": False,
+                 "pdks": [], "libraries": {}, "nativeTools": ["gtkwave", "graphviz"]},
+    )
+    assert plan["host"] is host
+    return plan
+
+
+def test_a_failed_gtkwave_never_stops_an_install_on_the_persons_machine(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Review 2026-12-01: on a Mac the waveform viewer is the slowest native
+    # step; its failure used to skip the image and every PDK after it.
+    plan = _gtkwave_plan(tmp_path, host=True)
+    initial = {"schema": 1, "ready": False,
+               "checks": {"native:gtkwave": {"ready": False}, "native:graphviz": {"ready": False}}}
+    monkeypatch.setattr(provisioning, "readiness_report", lambda *a, **k: initial)
+    installed = []
+    monkeypatch.setattr(installer, "install_tool", lambda key: installed.append(key) or (
+        {"ok": False, "reason": "Docker is not running."} if key == "gtkwave" else {"ok": True}))
+    report = provisioning.finalize(plan)
+    assert installed == ["gtkwave", "graphviz"]           # the rest carried on
+    assert report["installFailures"] == []
+    assert "note: gtkwave was not set up: Docker is not running." in capsys.readouterr().out
+
+
+def test_the_windows_appliance_keeps_every_selected_tool_strict(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    plan = _gtkwave_plan(tmp_path, host=False)
+    initial = {"schema": 1, "ready": False,
+               "checks": {"native:gtkwave": {"ready": False}, "native:graphviz": {"ready": False}}}
+    monkeypatch.setattr(provisioning, "readiness_report", lambda *a, **k: initial)
+    installed = []
+    monkeypatch.setattr(installer, "install_tool", lambda key: installed.append(key) or (
+        {"ok": False, "reason": "apt failed"} if key == "gtkwave" else {"ok": True}))
+    report = provisioning.finalize(plan)
+    assert installed == ["gtkwave"] and report["ready"] is False
+    assert report["installFailures"][0]["component"] == "native:gtkwave"
+
+
+def test_an_optional_gtkwave_is_reported_but_never_blocks_ready(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import importlib.metadata
+
+    plan = _gtkwave_plan(tmp_path, host=True)
+    plan["nativeTools"] = ["gtkwave"]
+    monkeypatch.setattr(provisioning.sys, "platform", "linux")
+    monkeypatch.setattr(importlib.metadata, "version",
+                        lambda p: {"librelane": "3.0.4", "ciel": "2.6.1"}[p])
+    monkeypatch.setattr(provisioning, "_binary_probe", lambda name, args: {"ready": False})
+    report = provisioning.readiness_report(plan)
+    assert report["checks"]["native:gtkwave"] == {"ready": False, "optional": True}
+    assert report["ready"] is True
