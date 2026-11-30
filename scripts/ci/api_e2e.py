@@ -222,6 +222,31 @@ def poll_flow_done(timeout: float) -> Dict[str, Any]:
     return d
 
 
+def server_log_tail(n: int = 25) -> str:
+    try:
+        lines = (WORK / "server.log").read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return "(no server.log)"
+    return "\n".join(lines[-n:])
+
+
+def require_run_output(run_dir: Path, status: Dict[str, Any], what: str) -> None:
+    """Fail with LanEx's own account when a finished run left no resolved.json
+    (the run ended before LibreLane loaded the config), instead of a bare
+    FileNotFoundError three lines later."""
+    if (run_dir / "resolved.json").is_file():
+        return
+    keep = {k: status.get(k) for k in ("running", "tag", "error", "message", "outcome", "step_statuses")
+            if status.get(k) not in (None, {}, [])}
+    flow_log = run_dir / "flow.log"
+    flow_tail = ""
+    if flow_log.is_file():
+        flow_tail = "\n".join(flow_log.read_text(encoding="utf-8", errors="replace").splitlines()[-15:])
+    raise AssertionError(
+        f"{what} finished without resolved.json. Run status: {json.dumps(keep, default=str)[:800]}\n"
+        f"flow.log tail:\n{flow_tail or '(no flow.log)'}\nserver.log tail:\n{server_log_tail()}")
+
+
 def run_body(tag: str, overrides: Dict[str, Any]) -> Dict[str, Any]:
     return {"tag": tag,
             "overrides": {"PDK": PDK, "STD_CELL_LIBRARY": SCL, **overrides},
@@ -340,6 +365,7 @@ def case_e1_canary() -> str:
     assert not failed, f"steps failed: {failed}"
 
     CTX.run_dir = design / "runs" / "canary"
+    require_run_output(CTX.run_dir, status, "the canary run")
     resolved = json.loads((CTX.run_dir / "resolved.json").read_text(encoding="utf-8"))
     # librelane may type the value int/float/Decimal-string; compare numerically.
     for key, want in (("FP_CORE_UTIL", 41.0), ("PL_TARGET_DENSITY_PCT", 47.0)):

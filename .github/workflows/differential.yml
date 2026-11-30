@@ -66,6 +66,18 @@ jobs:
           # measured locally, all four legs unique. Promote only after adding
           # a timestamp-normalized GDS comparison.
           LANEX_CI_GDS_HARD: "0"
+      # What a red run needs for its diagnosis (the per-leg harvest is small;
+      # the run folders themselves are deleted as each leg finishes).
+      - name: Keep the evidence of a failed run
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: differential-evidence
+          path: |
+            ciwork/harvest/
+            ciwork/*.log
+          if-no-files-found: ignore
+          retention-days: 7
 
   # Live server + container engine: canary fidelity, passthrough, the
   # cancel-kills-container regression, SSE, exports, bundle roundtrip,
@@ -93,3 +105,19 @@ jobs:
         run: python scripts/ci/api_e2e.py
         env:
           LANEX_CI_WORK: ${{ github.workspace }}/ciwork
+      # The server's own log, the event stream, each run's flow.log and the
+      # per-project queue: enough to see why a case failed without a re-run.
+      - name: Keep the logs of a failed run
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: api-e2e-logs
+          path: |
+            ciwork/*.log
+            ciwork/*/runs/*/flow.log
+            ciwork/*/runs/*/error.log
+            ciwork/*/runs/*/gui-run.json
+            ciwork/*/.lanex/queue.json
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
