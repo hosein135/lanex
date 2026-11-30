@@ -80,6 +80,10 @@ def _image_present(engine: str, image: str, *, sg_wrap: bool = False) -> bool:
 XQUARTZ_APP = "/Applications/Utilities/XQuartz.app"
 XQUARTZ_INSTALL_CMD = "brew install --cask xquartz"
 XQUARTZ_TCP_PREF_CMD = "defaults write org.xquartz.X11 nolisten_tcp -bool false"
+# XQuartz 2.8+ keeps its settings in org.xquartz.X11; 2.7.x (still on many
+# Macs) in org.macosforge.xquartz.X11. Writing only the first left a 2.7
+# XQuartz refusing TCP however often it was restarted.
+_XQUARTZ_DOMAINS = ("org.xquartz.X11", "org.macosforge.xquartz.X11")
 # Display :0 over TCP: what containers reach as host.docker.internal:0.
 _XQUARTZ_TCP = ("127.0.0.1", 6000)
 
@@ -125,31 +129,56 @@ def _xquartz_tcp_listening(timeout: float = 1.0) -> bool:
         return False
 
 
+def _xquartz_info() -> Dict[str, Optional[str]]:
+    """``{domain, version}`` of the installed XQuartz, from its Info.plist.
+    *domain* is where that XQuartz reads its settings (its bundle id);
+    unreadable means the current spelling."""
+    out: Dict[str, Optional[str]] = {"domain": _XQUARTZ_DOMAINS[0], "version": None}
+    try:
+        import plistlib
+
+        with open(Path(XQUARTZ_APP) / "Contents" / "Info.plist", "rb") as f:
+            info = plistlib.load(f)
+        bid = str(info.get("CFBundleIdentifier") or "")
+        if bid in _XQUARTZ_DOMAINS:
+            out["domain"] = bid
+        out["version"] = str(info.get("CFBundleShortVersionString") or "") or None
+    except Exception:
+        pass
+    return out
+
+
 def _xquartz_tcp_pref() -> Optional[bool]:
-    """The ``nolisten_tcp`` preference read as "allows TCP": True/False, or None
-    when it was never written (XQuartz then refuses TCP)."""
-    for domain in ("org.xquartz.X11", "org.macosforge.xquartz.X11"):
-        try:
-            r = subprocess.run(["defaults", "read", domain, "nolisten_tcp"],
-                               capture_output=True, text=True, timeout=5)
-            if r.returncode == 0:
-                return (r.stdout or "").strip() in ("0", "false", "NO")
-        except Exception:
-            continue
+    """The ``nolisten_tcp`` preference of the installed XQuartz, read as
+    "allows TCP": True/False, or None when it was never written (XQuartz then
+    refuses TCP). Read from the domain that XQuartz actually uses."""
+    domain = _xquartz_info()["domain"]
+    try:
+        r = subprocess.run(["defaults", "read", domain, "nolisten_tcp"],
+                           capture_output=True, text=True, timeout=5)
+        if r.returncode == 0:
+            return (r.stdout or "").strip() in ("0", "false", "NO")
+    except Exception:
+        pass
     return None
 
 
 def write_xquartz_tcp_pref() -> bool:
-    """Let XQuartz accept TCP clients from its next start. Idempotent."""
+    """Let XQuartz accept TCP clients from its next start. Written to both
+    settings domains (2.8+ and 2.7.x), so whichever XQuartz is installed, or
+    installed later, reads it. Idempotent."""
     if sys.platform != "darwin":
         return False
-    if _xquartz_tcp_pref() is True:
-        return True
-    try:
-        return subprocess.run(XQUARTZ_TCP_PREF_CMD.split(), capture_output=True,
-                              timeout=10).returncode == 0
-    except Exception:
-        return False
+    ok = True
+    for domain in _XQUARTZ_DOMAINS:
+        try:
+            rc = subprocess.run(["defaults", "write", domain, "nolisten_tcp", "-bool", "false"],
+                                capture_output=True, timeout=10).returncode
+        except Exception:
+            rc = 1
+        if domain == _xquartz_info()["domain"]:
+            ok = rc == 0
+    return ok
 
 
 def _brew_available() -> bool:
@@ -203,9 +232,9 @@ def _darwin_display_status(xq: Dict[str, Any]) -> Dict[str, Any]:
     if xq.get("tcp_ok") is False:
         return {"ok": False, "action": "restart-xquartz", "reason":
                 "XQuartz is running but does not accept connections from the container. "
-                "Restarting XQuartz fixes it, and closes the XQuartz windows open now. "
-                "(The setting is XQuartz > Settings > Security > Allow connections "
-                "from network clients.)"}
+                "LanEx can restart it with the right setting; that closes the XQuartz "
+                "windows open now. (The setting is XQuartz > Settings > Security > Allow "
+                "connections from network clients.)"}
     return {"ok": True, "reason":
             "XQuartz is ready. LanEx runs xhost +localhost before each launch."}
 
@@ -222,6 +251,54 @@ def _wait(cond: Any, seconds: float, step: float = 0.25) -> bool:
         time.sleep(step)
 
 
+def _pkill(args: List[str]) -> None:
+    try:
+        subprocess.run(["/usr/bin/pkill", *args], capture_output=True, timeout=5)
+    except Exception:
+        pass
+
+
+def _xquartz_quit() -> bool:
+    """Stop XQuartz: ask it to quit, and if it is still there after 10 seconds
+    (a hung or half-started X server ignores the request), terminate its
+    processes, then kill them. True once no XQuartz process is left."""
+    try:
+        subprocess.run(["/usr/bin/osascript", "-e", 'quit app "XQuartz"'],
+                       capture_output=True, timeout=15)
+    except Exception:
+        pass
+    if _wait(lambda: not _xquartz_running(), 10.0):
+        return True
+    for sig in ("-TERM", "-KILL"):
+        _pkill([sig, "-x", "Xquartz"])
+        _pkill([sig, "-f", "X11.bin"])
+        if _wait(lambda: not _xquartz_running(), 5.0):
+            return True
+    return False
+
+
+def _xquartz_start_listening(wait_s: float) -> bool:
+    try:
+        subprocess.run(["/usr/bin/open", "-a", "XQuartz"], capture_output=True, timeout=15)
+    except Exception:
+        return False
+    return _wait(_xquartz_tcp_listening, wait_s)
+
+
+def _xquartz_never_listened_error(wait_s: float) -> str:
+    """The last word when XQuartz will not take TCP connections: what LanEx
+    measured, and the step that clears it (a fresh macOS login)."""
+    info = _xquartz_info()
+    pref = _xquartz_tcp_pref()
+    setting = {True: "on", False: "off", None: "not set"}[pref]
+    ver = f"XQuartz {info['version']}" if info.get("version") else "XQuartz"
+    return (f"{ver} started but does not accept connections from the container, even "
+            f"after LanEx restarted it. Its setting Settings > Security > Allow connections "
+            f"from network clients reads {setting} ({info['domain']}). Log out of macOS and "
+            "back in, or restart the Mac (XQuartz needs that after it was installed or "
+            "updated, or when an old X server is stuck), then open the viewer again.")
+
+
 def ensure_xquartz(*, restart: bool = False, wait_s: float = 25.0) -> Dict[str, Any]:
     """Make XQuartz ready for a container viewer on macOS.
 
@@ -229,8 +306,10 @@ def ensure_xquartz(*, restart: bool = False, wait_s: float = 25.0) -> Dict[str, 
     for it to accept TCP. A running XQuartz that refuses TCP needs a restart,
     which closes the user's X11 windows, so that happens only with *restart*;
     otherwise the result carries ``action: "restart-xquartz"`` for the UI to
-    offer. Returns ``{ok, started?, restarted?}`` or ``{ok: False, need, error,
-    action?}``. No-op off macOS. Never raises."""
+    offer. An XQuartz that LanEx (re)started and that still refuses TCP is
+    stopped hard and started once more before giving up with the measured
+    setting and the next step. Returns ``{ok, started?, restarted?}`` or
+    ``{ok: False, need, error, action?}``. No-op off macOS. Never raises."""
     if sys.platform != "darwin":
         return {"ok": True}
     try:
@@ -248,21 +327,19 @@ def ensure_xquartz(*, restart: bool = False, wait_s: float = 25.0) -> Dict[str, 
                 v = _darwin_display_status({"installed": True, "running": True, "tcp_ok": False})
                 return {"ok": False, "need": "display", "error": v["reason"],
                         "action": "restart-xquartz"}
-            subprocess.run(["/usr/bin/osascript", "-e", 'quit app "XQuartz"'],
-                           capture_output=True, timeout=15)
-            if not _wait(lambda: not _xquartz_running(), 15.0):
+            if not _xquartz_quit():
                 return {"ok": False, "need": "display", "error":
-                        "XQuartz did not quit. Quit it yourself (XQuartz > Quit X11), "
-                        "then open the viewer again."}
+                        "XQuartz did not quit, even when LanEx tried to stop it. Quit it "
+                        "yourself (XQuartz > Quit X11); if it will not quit, log out of macOS "
+                        "and back in. Then open the viewer again."}
             restarted = True
-        subprocess.run(["/usr/bin/open", "-a", "XQuartz"], capture_output=True, timeout=15)
-        if not _wait(_xquartz_tcp_listening, wait_s):
-            return {"ok": False, "need": "display", "error":
-                    f"XQuartz did not start accepting connections within {int(wait_s)} seconds. "
-                    "Open XQuartz yourself, turn on XQuartz > Settings > Security > Allow "
-                    "connections from network clients, quit and reopen XQuartz, then "
-                    "open the viewer again."}
-        return {"ok": True, "started": True, "restarted": restarted}
+        if _xquartz_start_listening(wait_s):
+            return {"ok": True, "started": True, "restarted": restarted}
+        # It came up without TCP (an X server that was already half-running, or
+        # settings read before they were written): one hard stop, one more start.
+        if _xquartz_quit() and _xquartz_start_listening(wait_s):
+            return {"ok": True, "started": True, "restarted": True}
+        return {"ok": False, "need": "display", "error": _xquartz_never_listened_error(wait_s)}
     except Exception as ex:  # noqa: BLE001
         return {"ok": False, "need": "display",
                 "error": f"Could not start XQuartz ({ex}). Open it yourself with:  open -a XQuartz"}

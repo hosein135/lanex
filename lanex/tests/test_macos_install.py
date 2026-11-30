@@ -305,9 +305,10 @@ class _XQ:
     """A fake XQuartz: records the commands LanEx runs against it."""
 
     def __init__(self, monkeypatch, *, installed=True, running=False, tcp=False,
-                 starts_listening=True, pref=None):
+                 starts_listening=True, pref=None, stuck=False):
         self.installed, self.running, self.tcp = installed, running, tcp
         self.starts_listening, self.pref = starts_listening, pref
+        self.stuck = stuck  # ignores the polite quit; only pkill stops it
         self.calls = []
         monkeypatch.setattr(sys, "platform", "darwin")
         monkeypatch.setattr(container_tools, "_xquartz_installed", lambda: self.installed)
@@ -319,12 +320,17 @@ class _XQ:
         monkeypatch.setattr(container_tools.subprocess, "run", self.run)
         monkeypatch.setattr(container_tools, "_wait",
                             lambda cond, seconds, step=0.25: bool(cond()))
+        monkeypatch.setattr(container_tools, "_xquartz_info",
+                            lambda: {"domain": "org.xquartz.X11", "version": "2.8.5"})
 
     def run(self, argv, **kw):
         self.calls.append(list(argv))
         if argv[:2] == ["defaults", "write"]:
             self.pref = True
         elif argv[0].endswith("osascript"):
+            if not self.stuck:
+                self.running = False
+        elif argv[0].endswith("pkill"):
             self.running = False
         elif argv[0].endswith("open"):
             self.running = True
@@ -369,10 +375,93 @@ def test_ensure_xquartz_not_installed_offers_install(monkeypatch):
 
 
 def test_ensure_xquartz_start_that_never_listens_says_what_to_do(monkeypatch):
-    _XQ(monkeypatch, running=False, starts_listening=False)
+    xq = _XQ(monkeypatch, running=False, starts_listening=False)
     res = container_tools.ensure_xquartz(wait_s=1)
     assert res["ok"] is False
     assert "Allow connections from network clients" in res["error"]
+    # Retried once with a hard stop before giving up, then the measured
+    # setting and the step that clears it.
+    assert sum(1 for c in xq.calls if c[0].endswith("open")) == 2
+    assert "XQuartz 2.8.5" in res["error"] and "reads on" in res["error"]
+    assert "Log out of macOS" in res["error"]
+
+
+def test_ensure_xquartz_second_start_that_listens_is_ok(monkeypatch):
+    xq = _XQ(monkeypatch, running=False)
+    opens = []
+
+    def run(argv, **kw):
+        r = _XQ.run(xq, argv, **kw)
+        if argv[0].endswith("open"):
+            opens.append(1)
+            xq.tcp = len(opens) >= 2  # the first start came up without TCP
+        return r
+
+    container_tools.subprocess.run = run
+    res = container_tools.ensure_xquartz(wait_s=1)
+    assert res == {"ok": True, "started": True, "restarted": True}
+
+
+def test_ensure_xquartz_restart_stops_a_stuck_xquartz(monkeypatch):
+    xq = _XQ(monkeypatch, running=True, tcp=False, pref=True, stuck=True)
+    res = container_tools.ensure_xquartz(restart=True)
+    assert res["ok"] is True and res["restarted"] is True
+    kills = [c for c in xq.calls if c[0].endswith("pkill")]
+    assert kills and kills[0][1] == "-TERM"  # asked nicely before -KILL
+
+
+def test_ensure_xquartz_restart_that_cannot_stop_it_says_log_out(monkeypatch):
+    xq = _XQ(monkeypatch, running=True, tcp=False, pref=True, stuck=True)
+
+    def run(argv, **kw):
+        r = _XQ.run(xq, argv, **kw)
+        xq.running = True  # nothing stops it
+        return r
+
+    container_tools.subprocess.run = run
+    res = container_tools.ensure_xquartz(restart=True)
+    assert res["ok"] is False and "log out of macOS" in res["error"]
+    assert any(c[:2] == ["/usr/bin/pkill", "-KILL"] for c in xq.calls)
+
+
+def test_xquartz_pref_is_written_for_both_xquartz_generations(monkeypatch):
+    xq = _XQ(monkeypatch)
+    assert container_tools.write_xquartz_tcp_pref() is True
+    writes = [c[2] for c in xq.calls if c[:2] == ["defaults", "write"]]
+    assert writes == ["org.xquartz.X11", "org.macosforge.xquartz.X11"]
+
+
+def test_xquartz_pref_is_read_from_the_installed_xquartz_domain(monkeypatch):
+    monkeypatch.setattr(container_tools, "_xquartz_info",
+                        lambda: {"domain": "org.macosforge.xquartz.X11", "version": "2.7.11"})
+    asked = []
+
+    class R:
+        returncode = 0
+        stdout = "0\n"
+
+    def run(argv, **kw):
+        asked.append(argv)
+        return R()
+
+    monkeypatch.setattr(container_tools.subprocess, "run", run)
+    assert container_tools._xquartz_tcp_pref() is True
+    assert asked == [["defaults", "read", "org.macosforge.xquartz.X11", "nolisten_tcp"]]
+
+
+def test_xquartz_info_reads_the_bundle(monkeypatch, tmp_path):
+    import plistlib
+
+    app = tmp_path / "XQuartz.app"
+    (app / "Contents").mkdir(parents=True)
+    with open(app / "Contents" / "Info.plist", "wb") as f:
+        plistlib.dump({"CFBundleIdentifier": "org.macosforge.xquartz.X11",
+                       "CFBundleShortVersionString": "2.7.11"}, f)
+    monkeypatch.setattr(container_tools, "XQUARTZ_APP", str(app))
+    assert container_tools._xquartz_info() == {"domain": "org.macosforge.xquartz.X11",
+                                               "version": "2.7.11"}
+    monkeypatch.setattr(container_tools, "XQUARTZ_APP", str(tmp_path / "missing.app"))
+    assert container_tools._xquartz_info()["domain"] == "org.xquartz.X11"
 
 
 def test_ensure_xquartz_noop_off_macos(monkeypatch):
