@@ -5,14 +5,14 @@ What runs on GitHub, when, and what a red mark means. The workflows live in
 
 ## When things run
 
-| Event | CI | Differential | Windows installer |
-|---|---|---|---|
-| Push to `dev` | yes | yes | build + checks |
-| Push to `main` | yes | yes | build + checks |
-| Pull request | yes | into `main` only | build + checks |
-| Tag `v*` | | | build + bake + candidate |
-| Schedule (on `main`) | daily 06:00 UTC | daily 07:30 UTC | Mondays: full release rehearsal |
-| Manual (Actions tab) | yes | yes | candidate, optional publish |
+| Event | CI | Differential | Windows installer | CodeQL |
+|---|---|---|---|---|
+| Push to `dev` | yes | yes | build + checks | yes |
+| Push to `main` | yes | yes | build + checks | yes |
+| Pull request | yes | into `main` only | build + checks | yes |
+| Tag `v*` | | | build + bake + candidate | |
+| Schedule (on `main`) | daily 06:00 UTC | daily 07:30 UTC | Mondays: full release rehearsal | Sundays |
+| Manual (Actions tab) | yes | yes | candidate, optional publish | yes |
 
 A newer push to the same branch or pull request cancels the run in flight,
 except on `main`, where every commit keeps a finished result.
@@ -30,7 +30,7 @@ If you turn on branch protection, require that one check.
 
 | Job | Proves |
 |---|---|
-| Lint | Workflows parse and their scripts pass shellcheck (actionlint); no Python syntax errors or undefined names (ruff); shell scripts pass shellcheck and are LF; every JS module parses; no emoji in the UI. |
+| Lint | Workflows parse and their scripts pass shellcheck (actionlint); workflow security (zizmor, below); no Python syntax errors or undefined names (ruff); shell scripts pass shellcheck and are LF; every JS module parses; no emoji in the UI. |
 | Tests | pytest on Python 3.10-3.13. 3.11+ install the exact package versions users get (`windows/setup/constraints.txt`); 3.10 the newest that fit, because that is what `install.sh` falls back to there. |
 | Frontend | The display functions against golden fixtures (Node 24). |
 | Package | The wheel carries every asset, installs clean, and `lanex --version` matches `pyproject.toml`. The wheel is kept as an artifact for 14 days. |
@@ -38,6 +38,12 @@ If you turn on branch protection, require that one check.
 | Lifecycle | `install.sh` install, start, doctor and uninstall on Ubuntu 24.04 and macOS 15. |
 | RTL->GDS | The SPM example to GDS on sky130 in the LibreLane image. |
 | Forward compatibility | Advisory, never red: the newest librelane pre-release and Python 3.14. A problem shows as a yellow warning. |
+
+## CodeQL (`codeql.yml`)
+
+GitHub's security scanner over the Python server, the browser UI, the Go
+launcher and the workflows. Findings land in the Security tab under Code
+scanning; the run only goes red when the analysis itself cannot run.
 
 ## Differential (`differential.yml`)
 
@@ -61,6 +67,27 @@ Publishing stays manual: run the workflow from the Actions tab with
 `publish_release` on, a new `release_tag`, and the path of the VM acceptance
 evidence. It refuses unless CI and Differential both passed on that commit.
 
+Each candidate carries signed build provenance, so anyone can check that a
+`LanEx-Setup.exe` was built by this workflow from a given commit, with no
+code-signing certificate involved:
+
+```
+gh attestation verify LanEx-Setup.exe -R lanex-eda/lanex
+```
+
+## Workflow security
+
+- Every action is pinned to a full commit SHA, with its version in a comment.
+  Dependabot moves the pins; nobody edits them by hand.
+- Workflows get read-only tokens by default; a job that needs more (the
+  publish job, the provenance step, CodeQL) asks for exactly that.
+- `actions/checkout` never leaves the token in `.git/config`.
+- No `${{ }}` expression is pasted into a script; values reach scripts as
+  environment variables, so a crafted branch name or input cannot run code.
+- No dependency cache in the workflow that builds release binaries.
+- zizmor (in the Lint job) enforces all of the above on every change, and
+  checks online that each pinned SHA is a real commit of that action.
+
 ## Releasing
 
 1. Set `[project] version` in `pyproject.toml` to the release version and
@@ -75,6 +102,7 @@ evidence. It refuses unless CI and Differential both passed on that commit.
 ```
 python -m pip install -r scripts/ci/requirements-lint.txt
 actionlint
+zizmor .github/workflows
 ruff check --select E9,F63,F7,F82 lanex scripts windows
 python -m pytest lanex/tests -q
 node lanex/tests/frontend_test.mjs

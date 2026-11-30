@@ -2,3 +2,4 @@
 actionlint-py==1.7.12.25
 ruff==0.17.6
 shellcheck-py==0.11.0.1
+zizmor==1.33.1

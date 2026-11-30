@@ -26,7 +26,7 @@ from typing import Dict, List, Tuple
 # What each job protects, in the order the table shows them. A job missing
 # here still counts toward the verdict; it just gets no explanation.
 JOBS: Dict[str, str] = {
-    "lint": "Workflows (actionlint), Python syntax and undefined names (ruff), "
+    "lint": "Workflows (actionlint) and their security (zizmor), Python syntax and undefined names (ruff), "
             "shell scripts (shellcheck, LF endings), every JS module parses, no emoji in the UI.",
     "test": "The pytest suite on Python 3.10-3.13. 3.11+ use the exact package versions "
             "users get (windows/setup/constraints.txt); 3.10 uses the newest that fit, "
