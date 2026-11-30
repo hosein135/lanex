@@ -42,13 +42,17 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Download the Setup EXE
         env:
           GH_TOKEN: ${{ github.token }}
+          SETUP_RUN_ID: ${{ inputs.setup_run_id }}
         shell: pwsh
         run: |
-          $run = '${{ inputs.setup_run_id }}'
+          $run = $env:SETUP_RUN_ID
+          if ($run -and $run -notmatch '^[0-9]+$') { throw "setup_run_id must be a run number, got '$run'" }
           if (-not $run) { $run = (gh run list --workflow windows-installer.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId') }
           gh run download $run --dir setup-artifact
           $exe = Get-ChildItem setup-artifact -Recurse -Filter LanEx-Setup.exe | Select-Object -First 1
@@ -61,7 +65,7 @@ jobs:
           wsl --version
           wsl -l -v
       - name: A distro of the user's own, with a marker LanEx must not touch
-        uses: Vampire/setup-wsl@v5
+        uses: Vampire/setup-wsl@4c48163d9f981914dd8caa0fc335fe19cca5bff4 # v7.2.0
         with:
           distribution: Ubuntu-24.04
           use-cache: false
@@ -108,7 +112,7 @@ jobs:
           (Get-Content "$env:RUNNER_TEMP\keep.after") | Should -Be (Get-Content "$env:RUNNER_TEMP\keep.before")
       - name: Logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-smoke-logs
           path: |
@@ -120,16 +124,20 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - name: Download the Setup EXE
         env:
           GH_TOKEN: ${{ github.token }}
+          SETUP_RUN_ID: ${{ inputs.setup_run_id }}
         shell: pwsh
         run: |
-          $run = '${{ inputs.setup_run_id }}'
+          $run = $env:SETUP_RUN_ID
+          if ($run -and $run -notmatch '^[0-9]+$') { throw "setup_run_id must be a run number, got '$run'" }
           if (-not $run) { $run = (gh run list --workflow windows-installer.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId') }
           gh run download $run --dir setup-artifact
           Copy-Item (Get-ChildItem setup-artifact -Recurse -Filter LanEx-Setup.exe | Select-Object -First 1).FullName "$env:RUNNER_TEMP\LanEx-Setup.exe"
@@ -200,7 +208,7 @@ jobs:
           (Get-Content "$env:RUNNER_TEMP\proxy.log") | Select-String 'CONNECT registry-1.docker.io:443' | Should -Not -BeNullOrEmpty
       - name: Logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-smoke-proxy-logs
           path: |
