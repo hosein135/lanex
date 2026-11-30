@@ -2369,6 +2369,7 @@ function paint3dBadge() {
   el.innerHTML = "<b>" + esc(st ? st.label : "Snapshot") + "<i>3D · " + (h.clipped ? "this area" : "whole chip") + "</i></b>" +
     "<span>" + esc(h.top || S.info.top) + " · " + fmtUm(w) + " × " + fmtUm(hh) + "</span>" +
     "<em>" + (real ? "Real layer stack · " + esc(file.replace(/\.(txt|lyd25)$/i, "")) : "Generic heights: no stack file for this PDK") + "</em>" +
+    (h.kind === "def" ? "<em>Stage snapshot: cells show as their pins and blockages; transistors appear in Final GDS.</em>" : "") +
     (left ? "<em class='lx-badge-warn'>" + left + (left === 1 ? " lower layer" : " lower layers") + " left out: too detailed for the whole chip. Zoom in to see " + (left === 1 ? "it" : "them") + ".</em>" : "");
   el.title = (real ? "Layer heights and order from " + (h.stack.startsWith("d25:") ? "the PDK's 2.5D stack " : "the process file ") + file + "." :
     "No layer-stack file for this PDK was found, so layers are evenly spaced in stacking order.") +

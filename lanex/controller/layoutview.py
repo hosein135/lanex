@@ -1675,6 +1675,23 @@ def _generic_stack(layers: List[Dict[str, Any]]) -> Dict[int, Dict[str, Any]]:
     return out
 
 
+def _base_key(name: Any) -> str:
+    """``li1.pin`` / ``Metal1`` / ``nwell`` -> ``li1`` / ``metal1`` / ``nwell``."""
+    return str(name or "").split(".", 1)[0].strip().lower()
+
+
+def _stack_by_name(stack: Dict[str, Dict[str, Any]]) -> Dict[str, Tuple[str, Dict[str, Any]]]:
+    """A stack's layers by base name: ``"met1" -> ("68/20", spec)``. sky130,
+    gf180mcu and IHP name their stack layers as their .lyp does (met1,
+    Metal1, TopMetal1, nwell, Nwell); the first layer of a name wins."""
+    out: Dict[str, Tuple[str, Dict[str, Any]]] = {}
+    for key, spec in stack.items():
+        k = _base_key(spec.get("name"))
+        if k and re.match(r"^\d+/\d+$", key):
+            out.setdefault(k, (key, spec))
+    return out
+
+
 _MESH_CANCEL: set = set()
 
 
@@ -1740,6 +1757,15 @@ def _mesh_of(s: "_Session", box: Optional[List[float]], visible: Optional[List[i
         tri = array("f")
         edg = array("f")
         prims = 0
+        # A stage DEF draws its cells as LEF abstracts, and the PDK's map puts
+        # their pins and blockages on datatypes a 3D stack (drawing layers
+        # only) has no entry for: sky130 li1 pins on 67/16 and obstructions on
+        # 67/5, met1 obstructions on 68/4, nwell pins on 64/16. Each goes on the
+        # slab of the stack layer with its base name (li1, met1, Metal1, nwell),
+        # minus what that drawing layer already covers, so the two never draw
+        # in the same place. The final GDS has real cells and keeps exact l/d.
+        by_name = _stack_by_name(stack) if stack and s.kind == "def" else {}
+        taken: Dict[str, Any] = {}
         # Top of the stack first: when a whole big chip has more geometry than
         # a browser can hold, the wiring is kept and the dense transistor-level
         # layers below it are left out (and named in the reply), instead of
@@ -1749,26 +1775,38 @@ def _mesh_of(s: "_Session", box: Optional[List[float]], visible: Optional[List[i
             if vis is not None and L["id"] not in vis:
                 continue
             spec = stack.get(L["src"]) if stack else generic.get(L["id"])
+            under = None
+            if not spec and by_name and L["group"] != "misc":
+                hit = by_name.get(_base_key(L["name"] or L["label"]))
+                if hit:
+                    under, spec = hit
             if spec:
-                todo.append((L, spec))
+                todo.append((L, spec, under))
         todo.sort(key=lambda t: (-t[1]["z0"], -t[1]["z1"]))
-        for L, spec in todo:
+        for L, spec, under in todo:
             if s.sid in _MESH_CANCEL:
                 _MESH_CANCEL.discard(s.sid)
                 raise MeshCancelled("the 3D build was cancelled")
+            name = spec["name"] if under is None else L["label"]
             if dropped:
-                dropped.append(spec["name"])
+                dropped.append(name)
                 continue
             r = kdb.Region(s.top.begin_shapes_rec(L["li"]))
             if clip is not None:
                 r = r & clip
+            if under is not None:
+                if under not in taken:
+                    ln, dt = (int(x) for x in under.split("/"))
+                    li = s.layout.find_layer(ln, dt)
+                    taken[under] = kdb.Region(s.top.begin_shapes_rec(li)) if li is not None else kdb.Region()
+                r = r - taken[under]
             r.merge()
             if r.is_empty():
                 continue
             # A cheap size check (in KLayout's C++) before the slow Python
             # triangulation: every edge becomes a wall of two triangles.
             if prims + 2 * r.edges().count() > _MAX_3D_PRIMS:
-                dropped.append(spec["name"])
+                dropped.append(name)
                 continue
             t0 = len(tri)
             e0 = len(edg)
@@ -1783,9 +1821,11 @@ def _mesh_of(s: "_Session", box: Optional[List[float]], visible: Optional[List[i
             if prims + nt + 2 * ne > _MAX_3D_PRIMS:
                 del tri[t0:]
                 del edg[e0:]
-                dropped.append(spec["name"])
+                dropped.append(name)
                 continue
             prims += nt + 2 * ne
+            if under is not None:
+                taken[under] += r      # a second layer on this slab skips it too
             layers_out.append({"id": L["id"], "label": L["label"], "name": spec["name"], "z0": spec["z0"],
                                "z1": spec["z1"], "color": spec["color"], "metal": spec.get("metal", True),
                                "tris": nt, "edges": ne, "triOff": t0, "edgeOff": e0})
@@ -1795,7 +1835,7 @@ def _mesh_of(s: "_Session", box: Optional[List[float]], visible: Optional[List[i
                 "clipped": clip is not None, "layers": layers_out, "triFloats": len(tri), "edgeFloats": len(edg),
                 "dropped": dropped,
                 "stack": (kind + ":" + Path(techfile).name) if techfile else "generic",
-                "top": s.top.name}
+                "top": s.top.name, "kind": s.kind}
     hb = json.dumps(head).encode("utf-8")
     hb += b" " * ((4 - (len(hb) % 4)) % 4)
     return struct.pack("<I", len(hb)) + hb + tri.tobytes() + edg.tobytes()

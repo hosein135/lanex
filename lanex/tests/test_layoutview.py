@@ -253,3 +253,187 @@ def test_mesh_too_big_keeps_the_top_of_the_stack(tmp_path, monkeypatch):
     monkeypatch.setattr(lv, "_MAX_3D_PRIMS", 5)
     with pytest.raises(ValueError, match="too_big"):
         lv.mesh(info["sid"], None, None)
+
+
+# A sky130-style stage DEF: cells are LEF abstracts, and sky130's LEF/DEF map
+# (sky130_klayout_pdk tech/sky130/sky130.map) puts li1 pins on 67/16, li1
+# obstructions on 67/5, nwell/pwell pins on 64/16 and 122/16. The 3D stack has
+# drawing layers only (67/20, 68/20, 64/20, ...).
+_SKY_MAP = """\
+li1     NET,SPNET,VIA            67  20
+li1     LEFPIN,PIN               67  16
+li1     LEFOBS                   67  5
+nwell   LEFPIN                   64  16
+pwell   LEFPIN                   122 16
+via     VIA,LEFPIN,PIN           68  44
+met1    LEFPIN,NET,SPNET,PIN,VIA 68  20
+met1    LEFPIN,PIN               68  16
+met1    LEFOBS                   68  4
+met2    LEFPIN,NET,SPNET,PIN,VIA 69  20
+met4    LEFPIN,NET,SPNET,PIN,VIA 71  20
+DIEAREA ALL                      235 4
+"""
+_SKY_LYP = ('<?xml version="1.0" encoding="utf-8"?>\n<layer-properties>\n' + "".join(
+    f" <properties><frame-color>#8ea6c4</frame-color><fill-color>#8ea6c4</fill-color><visible>true</visible>"
+    f"<name>{n} - {ld}</name><source>{ld}@1</source></properties>\n"
+    for n, ld in (("prBoundary.boundary", "235/4"), ("nwell.drawing", "64/20"), ("nwell.pin", "64/16"),
+                  ("pwell.pin", "122/16"), ("li1.drawing", "67/20"), ("li1.pin", "67/16"), ("li1.label", "67/5"),
+                  ("met1.drawing", "68/20"), ("met1.pin", "68/16"), ("met1.boundary", "68/4"),
+                  ("via.drawing", "68/44"), ("met2.drawing", "69/20"), ("met4.drawing", "71/20")))
+    + "</layer-properties>\n")
+_SKY_TLEF = """VERSION 5.7 ;
+UNITS
+  DATABASE MICRONS 1000 ;
+END UNITS
+SITE unithd
+  CLASS CORE ;
+  SIZE 0.46 BY 2.72 ;
+END unithd
+""" + "".join(f"LAYER {n}\n  TYPE {t} ;\n" + ("  WIDTH 0.17 ;\n" if t == "ROUTING" else "") + f"END {n}\n" for n, t in (
+    ("nwell", "MASTERSLICE"), ("pwell", "MASTERSLICE"), ("li1", "ROUTING"), ("mcon", "CUT"), ("met1", "ROUTING"),
+    ("via", "CUT"), ("met2", "ROUTING"), ("via2", "CUT"), ("met3", "ROUTING"), ("via3", "CUT"), ("met4", "ROUTING"))) \
+    + "END LIBRARY\n"
+_SKY_CELL_LEF = """VERSION 5.7 ;
+MACRO sky130_fd_sc_hd__inv_1
+  CLASS CORE ;
+  ORIGIN 0 0 ;
+  SIZE 1.38 BY 2.72 ;
+  SITE unithd ;
+  PIN A
+    DIRECTION INPUT ;
+    PORT
+      LAYER li1 ;
+        RECT 0.08 0.75 0.40 1.33 ;
+    END
+  END A
+  PIN Y
+    DIRECTION OUTPUT ;
+    PORT
+      LAYER li1 ;
+        RECT 0.84 0.26 1.28 2.46 ;
+    END
+  END Y
+  PIN VPWR
+    USE POWER ;
+    PORT
+      LAYER met1 ;
+        RECT 0.00 2.48 1.38 2.96 ;
+    END
+  END VPWR
+  PIN VPB
+    USE POWER ;
+    PORT
+      LAYER nwell ;
+        RECT -0.19 1.305 1.57 2.91 ;
+    END
+  END VPB
+  PIN VNB
+    USE GROUND ;
+    PORT
+      LAYER pwell ;
+        RECT 0.145 -0.085 0.315 0.085 ;
+    END
+  END VNB
+  OBS
+    LAYER li1 ;
+      RECT 0.48 0.26 0.76 2.46 ;
+  END
+END sky130_fd_sc_hd__inv_1
+END LIBRARY
+"""
+_SKY_DEF = """VERSION 5.8 ;
+DIVIDERCHAR "/" ;
+BUSBITCHARS "[]" ;
+DESIGN top ;
+UNITS DISTANCE MICRONS 1000 ;
+DIEAREA ( 0 0 ) ( 5520 2720 ) ;
+COMPONENTS 4 ;
+""" + "".join(f"- u{i} sky130_fd_sc_hd__inv_1 + PLACED ( {i * 1380} 0 ) N ;\n" for i in range(4)) + """END COMPONENTS
+SPECIALNETS 1 ;
+- VPWR ( * VPWR ) + USE POWER
+  + ROUTED met1 480 + SHAPE FOLLOWPIN ( 0 2720 ) ( 5520 2720 )
+    NEW met4 1600 + SHAPE STRIPE ( 2000 0 ) ( 2000 2720 ) ;
+END SPECIALNETS
+NETS 1 ;
+- n1 ( u0 Y ) ( u2 A ) + USE SIGNAL
+  + ROUTED li1 ( 1060 1360 ) ( 1060 2000 ) ;
+END NETS
+END DESIGN
+"""
+
+
+@pytest.mark.skipif(not klayout_ok, reason="klayout Python package not installed")
+def test_stage_def_cells_reach_3d_on_their_slabs(tmp_path, monkeypatch):
+    """A stage DEF's cell pins and blockages (on pin/label datatypes the 3D
+    stack has no entry for) go on the slab of the layer with their base name,
+    minus what that layer's drawing already covers; a name the stack lacks
+    (pwell) stays out, and the final GDS keeps the exact layer/datatype match."""
+    import klayout.db as kdb
+    from lanex.controller import platform_env
+
+    monkeypatch.setenv("LANEX_HOME", str(tmp_path / "home"))           # only LanEx's bundled stack files
+    monkeypatch.setattr(platform_env, "resolve_user_bin", lambda *a, **k: None)
+    tech = tmp_path / "tech"
+    tech.mkdir()
+    for name, text in (("sky130A.map", _SKY_MAP), ("sky130A.lyp", _SKY_LYP), ("tech.tlef", _SKY_TLEF),
+                       ("cells.lef", _SKY_CELL_LEF)):
+        (tech / name).write_text(text, encoding="utf-8")
+    run = tmp_path / "design" / "runs" / "RUN_DEF"
+    (run / "34-openroad-detailedplacement").mkdir(parents=True)
+    (run / "34-openroad-detailedplacement" / "top.def").write_text(_SKY_DEF, encoding="utf-8")
+    (run / "resolved.json").write_text(json.dumps({
+        "PDK": "sky130A", "TECH_LEFS": {"nom_*": str(tech / "tech.tlef")}, "CELL_LEFS": [str(tech / "cells.lef")],
+        "KLAYOUT_PROPERTIES": str(tech / "sky130A.lyp"), "KLAYOUT_DEF_LAYER_MAP": str(tech / "sky130A.map")}))
+
+    def head_of(sid):
+        blob = lv.mesh(sid, None, None)
+        n = struct.unpack("<I", blob[:4])[0]
+        head = json.loads(blob[4:4 + n])
+        tri = struct.unpack("<%df" % head["triFloats"], blob[4 + n:4 + n + 4 * head["triFloats"]])
+        return head, tri
+
+    def area(tri, L):
+        out = 0.0
+        for i in range(L["triOff"], L["triOff"] + 6 * L["tris"], 6):
+            x1, y1, x2, y2, x3, y3 = tri[i:i + 6]
+            out += abs((x2 - x1) * (y3 - y1) - (x3 - x1) * (y2 - y1)) / 2
+        return out
+
+    info = lv.open_session(run, "34-openroad-detailedplacement")
+    assert info["ok"], info
+    head, tri = head_of(info["sid"])
+    if not head["stack"].startswith("gds3d:"):
+        pytest.skip("no sky130 GDS3D process file here")
+    assert head["kind"] == "def" and head["dropped"] == []
+    got = {L["label"]: L for L in head["layers"]}
+    stack, _ = lv._parse_gds3d(str(Path(lv.__file__).parents[1] / "data" / "gds3d" / "sky130A.txt"))
+    for label, key in (("li1.pin", "67/20"), ("li1.label", "67/20"), ("nwell.pin", "64/20")):
+        assert label in got, sorted(got)
+        assert (got[label]["z0"], got[label]["z1"]) == (stack[key]["z0"], stack[key]["z1"])
+        assert got[label]["name"] == stack[key]["name"] and got[label]["tris"] > 0
+    # no stack layer called pwell; the die area is a marker
+    assert "pwell.pin" not in got and "prBoundary.boundary" not in got
+    # met1's cell pins land on 68/20 too (the map lists LEFPIN there), so
+    # nothing of met1.pin is left to draw a second time on that slab
+    assert "met1.pin" not in got and got["met1.drawing"]["tris"] > 0
+    # li1's pins and the li1 wire share a slab without drawing anything twice
+    s = lv.session(info["sid"])
+    union = kdb.Region()
+    for ln, dt in ((67, 20), (67, 16), (67, 5)):
+        union += kdb.Region(s.top.begin_shapes_rec(s.layout.find_layer(ln, dt)))
+    union.merge()
+    slab = sum(area(tri, got[k]) for k in ("li1.drawing", "li1.pin", "li1.label"))
+    assert slab == pytest.approx(union.area() * s.dbu * s.dbu, rel=1e-4)
+
+    # The final GDS has real cells: a pin datatype keeps the exact match (out).
+    (run / "final" / "gds").mkdir(parents=True)
+    ly = kdb.Layout()
+    ly.dbu = 0.001
+    top = ly.create_cell("top")
+    top.shapes(ly.layer(67, 20)).insert(kdb.Box(0, 0, 170, 2000))
+    top.shapes(ly.layer(67, 16)).insert(kdb.Box(500, 0, 670, 2000))
+    ly.write(str(run / "final" / "gds" / "top.gds"))
+    fin = lv.open_session(run, "final")
+    assert fin["ok"], fin
+    fhead, _ = head_of(fin["sid"])
+    assert fhead["kind"] == "gds" and [L["label"] for L in fhead["layers"]] == ["li1.drawing"]
