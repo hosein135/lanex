@@ -45,6 +45,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence
 from .container_run import (
     ContainerLogParser,
     build_dockerized_argv,
+    state_has_design_files,
     is_progress_bar,
     strip_ansi,
 )
@@ -1228,7 +1229,12 @@ class FlowRunner:
             start_kwargs: Dict[str, Any] = {
                 "tag": tag,
                 "overwrite": overwrite,
-                "with_initial_state": _load_state(initial_state) if initial_state else None,
+                # A metrics-only state would be dropped by LibreLane's
+                # `with_initial_state or State()` with its metrics; None makes
+                # it load the run's newest state_out.json itself instead.
+                "with_initial_state": (_load_state(initial_state)
+                                       if initial_state and state_has_design_files(initial_state) is not False
+                                       else None),
             }
             # Continue a prior run's state (targeted re-verify of a single step).
             # Without this, a local ``-F step -T step`` has no input state and

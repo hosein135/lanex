@@ -282,6 +282,33 @@ def pull_argv(engine: str) -> List[str]:
 # Command-line construction.
 # ---------------------------------------------------------------------------
 
+def state_has_design_files(path: str, design_dir: Optional[Path] = None) -> Optional[bool]:
+    """Whether a ``state_out.json`` names at least one design file.
+
+    LibreLane 3.0.4 starts a flow with ``with_initial_state or State()``
+    (``flows/flow.py``), and a State's truth value is its number of design
+    files. The state after the lint steps holds only metrics, so ``-i`` with
+    it is swapped for an empty State and the lint metrics vanish from the
+    run (the Differential gate caught this on the step-by-step path).
+    Without ``-i`` LibreLane loads the newest ``state_out.json`` of the run
+    itself, metrics included. None when the file cannot be read, in which
+    case the caller keeps ``-i`` and LibreLane reports the problem.
+    """
+    candidates = [Path(path)]
+    if design_dir is not None and not Path(path).is_absolute():
+        candidates.append(Path(design_dir) / path)
+    for c in candidates:
+        try:
+            with open(c, encoding="utf8") as fh:
+                raw = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(raw, dict):
+            return None
+        return any(v is not None for k, v in raw.items() if k != "metrics")
+    return None
+
+
 def build_dockerized_argv(
     *,
     config_file: str | Path,
@@ -358,7 +385,9 @@ def build_dockerized_argv(
         inner += ["--run-tag", str(tag)]
     if overwrite:
         inner += ["--overwrite"]
-    if initial_state:
+    # A metrics-only state (after the lint steps) must not go through -i:
+    # see state_has_design_files.
+    if initial_state and state_has_design_files(initial_state, design_dir) is not False:
         try:
             st = str(Path(initial_state).resolve().relative_to(design_dir.resolve()))
         except Exception:

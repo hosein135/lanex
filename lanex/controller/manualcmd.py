@@ -349,6 +349,7 @@ def cli_command_for(
 
     *initial_state* (a ``state_out.json`` of an earlier run, relative to the
     design dir) becomes ``-i``: a run resumed from another run's results."""
+    from .container_run import state_has_design_files
     cfg_rel = config_file
     try:
         cfg_rel = str(Path(config_file).resolve().relative_to(Path(design_dir).resolve()))
@@ -380,7 +381,9 @@ def cli_command_for(
             argv += ["-s", scl]
         if tag:
             argv += ["--run-tag", tag]
-        if initial_state:
+        # Same rule as the launched command: a metrics-only state never goes
+        # through -i (container_run.state_has_design_files).
+        if initial_state and state_has_design_files(initial_state, Path(design_dir)) is not False:
             argv += ["-i", initial_state]
         if frm:
             argv += ["-F", frm]
