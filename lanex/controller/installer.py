@@ -982,13 +982,16 @@ def _brew_path() -> Optional[str]:
 def _strategy_brew(env: Dict[str, Any], key: str) -> Optional[List[str]]:
     # Homebrew core has these; OpenROAD/Magic/Netgen are not in core (use
     # conda/nix/Docker on macOS).
+    from . import macbrew
+
     brew = _brew_path() or "brew"
     mapping = {
         "yosys": [brew, "install", "yosys"],
-        "klayout": [brew, "install", "--cask", "klayout"],
         "verilator": [brew, "install", "verilator"],
         "iverilog": [brew, "install", "icarus-verilog"],
         "graphviz": [brew, "install", "graphviz"],
+        # No klayout: Homebrew disabled its cask on 2026-10-12 (it fails
+        # macOS's Gatekeeper check); on a Mac KLayout runs from the image.
         # No gtkwave: Homebrew ships it in no form any more (no formula, the
         # cask was deleted). install_tool builds it on macOS (gtkwave_mac).
         # docker/podman never reach this generic strategy on macOS —
@@ -997,6 +1000,11 @@ def _strategy_brew(env: Dict[str, Any], key: str) -> Optional[List[str]]:
         "docker": [brew, "install", "--cask", "docker-desktop"],
         "podman": [brew, "install", "podman"],
     }
+    # A formula Homebrew has no bottle for on this Mac (any Intel Mac, Apple
+    # Silicon before macOS 15, a Homebrew outside its own prefix) would be
+    # refused or compiled for hours: never asked for (see macbrew).
+    if key in macbrew.FORMULA and not macbrew.can_pour(key):
+        return None
     return mapping.get(key)
 
 
@@ -2491,6 +2499,16 @@ def _install_engine_macos(key: str) -> Dict[str, Any]:
         return _install_docker_dmg_darwin(key)
 
     # podman
+    from . import macbrew
+
+    if not macbrew.can_pour("podman"):
+        # No bottle for this Mac: brew would refuse, or (outside its own
+        # prefix) compile podman and the Go toolchain for hours. podman's own
+        # installer is prebuilt for every Mac.
+        _emit("installer_info", {"key": key, "message":
+              macbrew.why_not("podman", instead=False)
+              + " Here is podman's own page and the steps."})
+        return _install_podman_pkg_darwin(key)
     res = _run_argv([brew, "install", "podman"], label="brew install podman", key=key)
     if _is_cancelled(key):
         return _cancelled_result(key)
@@ -2659,6 +2677,12 @@ _HARD_TOOLS = {"openroad", "magic", "netgen"}
 
 def _install_guidance(key: str) -> str:
     """Actionable next step when automatic install isn't possible here."""
+    if sys.platform == "darwin" and key in ("iverilog", "verilator", "graphviz", "yosys", "klayout"):
+        # What Homebrew cannot give this Mac, and what LanEx does instead.
+        from . import macbrew
+
+        if key == "klayout" or not macbrew.can_pour(key):
+            return macbrew.why_not(key)
     if key in ("docker", "podman"):
         return (
             "Install a container engine from your system's own packages, then click "
@@ -2666,9 +2690,10 @@ def _install_guidance(key: str) -> str:
             "`sudo apt install docker.io`). Fedora: `sudo dnf install podman` (or "
             "`sudo dnf install moby-engine`). Other systems: Docker's instructions at "
             "https://docs.docker.com/engine/install/ or podman's at "
-            "https://podman.io/docs/installation. macOS: `brew install podman` then "
-            "`podman machine init && podman machine start`, or Docker Desktop "
-            "(`brew install --cask docker-desktop`, then open it once and accept "
+            "https://podman.io/docs/installation. macOS: podman's own installer "
+            "(podman.io; Homebrew's podman has no bottle for an Intel Mac or macOS "
+            "14 and older), then `podman machine init && podman machine start`, or "
+            "Docker Desktop (`brew install --cask docker-desktop`, then open it once and accept "
             "Docker's agreement yourself). Windows: Docker Desktop with the WSL2 backend."
         )
     if key in _HARD_TOOLS:
@@ -3575,7 +3600,8 @@ def uninstall_tool(key: str) -> Dict[str, Any]:
             "graphviz": ["brew", "uninstall", "graphviz"],
             "yosys": ["brew", "uninstall", "yosys"],
             "verilator": ["brew", "uninstall", "verilator"],
-            "magic": ["brew", "uninstall", "magic"],
+            # (No "magic": homebrew-core has no such formula; LanEx never
+            # installed Magic with brew.)
         }
         if key in brew_map:
             cmds.append(("brew uninstall", brew_map[key]))

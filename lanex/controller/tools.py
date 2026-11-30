@@ -139,7 +139,9 @@ EDA_TOOLS: List[Dict[str, Any]] = [
         "version_flag": ["--version"],
         "install": {
             "linux": "apt:yosys",
-            "darwin": "brew:yosys",
+            # pip first on a Mac too: yowasp-yosys is prebuilt for every Mac,
+            # and Homebrew has no Yosys bottle for Intel Macs (see macbrew).
+            "darwin": "pip install yowasp-yosys",
             "windows": "pip install yowasp-yosys",
         },
         "what": "Logic synthesis: turns your Verilog RTL into a gate-level netlist.",
@@ -174,7 +176,9 @@ EDA_TOOLS: List[Dict[str, Any]] = [
         "version_flag": ["-v"],
         "install": {
             "linux": "https://www.klayout.de/build.html",
-            "darwin": "brew:klayout",
+            # Homebrew's cask was disabled 2026-10-12 (fails Gatekeeper): on a
+            # Mac KLayout opens from the LibreLane image (macbrew.KLAYOUT_MESSAGE).
+            "darwin": "Opens from the LibreLane image; a Mac app: https://www.klayout.de/build.html",
             "windows": "https://www.klayout.de/build.html",
         },
         "what": "Layout viewer/editor; renders the GDS preview you see at the end.",
@@ -1121,11 +1125,27 @@ def _gtkwave_darwin_info(info: Dict[str, Any]) -> Dict[str, Any]:
     return {**info, "installed": True, "path": st["path"], "error": "", "version": version}
 
 
+def _darwin_host_note(key: str, info: Dict[str, Any]) -> Dict[str, Any]:
+    """On a Mac, a missing tool Homebrew cannot install there (no bottle for
+    this Mac, or KLayout's disabled cask) is not offered as an Install that
+    would fail: ``container_only`` (it runs from the LibreLane image) or
+    ``unavailable``, with ``note`` saying why in plain words."""
+    if sys.platform != "darwin" or info.get("installed"):
+        return {}
+    try:
+        from . import macbrew
+
+        return macbrew.tool_note(key) or {}
+    except Exception:
+        return {}
+
+
 def _tool_row(t: Dict[str, Any]) -> Dict[str, Any]:
     info = _probe(t["binary"], t["version_flag"])
     info = _module_probe_fallback(t["key"], info)
     if t["key"] == "gtkwave" and sys.platform == "darwin":
         info = _gtkwave_darwin_info(info)
+    mac = _darwin_host_note(t["key"], info)
     return {
         "key": t["key"],
         "label": t["label"],
@@ -1135,11 +1155,15 @@ def _tool_row(t: Dict[str, Any]) -> Dict[str, Any]:
         "path": info["path"],
         "version": info["version"],
         "error": info["error"],
-        "install_recipe": _recipe_for(t),
+        "install_recipe": mac.get("note") or _recipe_for(t),
         "platform": _platform_key(),
         "approx_mb": _APPROX_TOOL_MB.get(t["key"]),
         # No host package — get it via the container image (Pull image).
-        "container_only": bool(t.get("container_only", False)),
+        "container_only": bool(t.get("container_only", False) or mac.get("container_only")),
+        # No way to install it on this machine at all (and not in the image):
+        # the UI shows `note` instead of an Install button.
+        "unavailable": bool(mac.get("unavailable")),
+        "note": mac.get("note", ""),
         # Ships inside the LibreLane container image, so once the image
         # is pulled the tool is usable with zero native install.
         "in_container": bool(t.get("in_image", False)),

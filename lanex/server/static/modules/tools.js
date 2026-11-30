@@ -382,28 +382,40 @@ async function renderRecommendedTools(info) {
   const root = document.getElementById("recommended-tools");
   if (!root) return;
   const byKey = Object.fromEntries((info.tools || []).map((t) => [t.key, t]));
+  const cont = (info && info.container) || {};
+  const contReady = !!(cont.ready && cont.image_present);
 
   const helperCard = (t) => {
     if (!t) return "";
     const busy = !!state.installJobs[t.key];
-    const canInstall = Array.isArray(t.install_recipe) || !!t.install_recipe;
+    const canInstall = hostInstallable(t);
     const h = HELPERS[t.key] || {};
     const size = t.approx_mb ? sizeStr(t.approx_mb, { approx: true }) : "";
-    let status, action = "";
-    if (busy) { status = "busy"; action = act("Installing…", "", "disabled"); }
-    else if (t.installed) status = "ready";
-    else {
-      status = "off";
+    // A Mac Homebrew can't install it for (t.note says why): it runs from the
+    // image (container_only), or it is simply not available here.
+    const inImage = !!(t.container_only && t.in_container && contReady);
+    let status, stText, action = "";
+    if (busy) { status = "busy"; stText = "Installing"; action = act("Installing…", "", "disabled"); }
+    else if (t.installed) { status = "ready"; stText = "Installed"; }
+    else if (inImage) { status = "image"; stText = "In the image"; }
+    else if (t.container_only) {
+      status = "off"; stText = "Needs the image";
+      action = "<span class='tl-act-none' title='" + esc(t.note || t.install_recipe || "") + "'>Runs from the image</span>";
+    } else if (t.unavailable) {
+      status = "off"; stText = "Not on this Mac";
+      action = "<span class='tl-act-none' title='" + esc(t.note || "") + "'>Not available</span>";
+    } else {
+      status = "off"; stText = "Not installed";
       action = canInstall
         ? act("Install", "rec-install", "data-key='" + t.key + "'", { title: "Installs " + t.label + " with the system package manager. Progress is in the Logs panel." })
         : "<span class='tl-act-none' title='" + esc(t.install_recipe || "manual install") + "'>Manual install</span>";
     }
     return cardHtml({
       id: "tl-helper-" + t.key, name: t.label, status, inst: t.installed,
-      state: busy ? "Installing" : t.installed ? "Installed" : "Not installed",
+      state: stText,
       what: esc(h.what || t.what || ""), use: h.use || "",
-      ver: (t.installed ? shortVersion(t.version) || "installed" : "optional") + (size ? " · " + size : ""),
-      verTitle: t.installed ? (t.version || "") + (t.path ? " at " + t.path : "") : "",
+      ver: (t.installed ? shortVersion(t.version) || "installed" : inImage ? "in container image" : "optional") + (size ? " · " + size : ""),
+      verTitle: t.installed ? (t.version || "") + (t.path ? " at " + t.path : "") : (t.note || ""),
       action,
       menu: t.installed ? [menuItem("Remove " + t.label, "rec-uninstall", "data-key='" + t.key + "' data-label='" + esc(t.label) + "'", { danger: true })] : [],
     });
@@ -640,25 +652,37 @@ export function attentionItems(info, { runMode = "container", installJobs = {}, 
     const missing = tools.filter((t) => !RECOMMENDED_KEYS.has(t.key) && !t.installed && !installJobs[t.key]);
     // One item per tool: each has its own fix (or none: no system package).
     for (const t of missing) {
-      const canInstall = !t.container_only && (Array.isArray(t.install_recipe) || !!t.install_recipe);
+      const canInstall = hostInstallable(t);
       items.push({ key: "local-" + t.key, tone: "fail", show: "tl-local-" + t.key,
         title: t.label + (t.windows_only ? " is a Windows build the Linux flow can't use" : " is not installed for the Local tools engine"),
-        detail: t.container_only
+        detail: t.note ? t.note + " Switch the run engine to Container, which has it."
+          : t.container_only
           ? "It has no system package: install it with Nix or conda (litex-hub), or switch the run engine to Container, which has it."
           : "Install it here, or switch the run engine to Container, which has it.",
         fix: canInstall ? { label: "Install " + t.label, id: "tl-local-" + t.key, sel: ".install-btn" } : null });
     }
   }
 
+  const contReady = !!(c.ready && c.image_present);
   for (const t of tools) {
     if (!RECOMMENDED_KEYS.has(t.key)) continue;
     if (installJobs[t.key]) items.push({ key: "helper-busy-" + t.key, tone: "busy", show: "tl-helper-" + t.key, title: "Installing " + t.label, detail: "Progress is in the Logs panel." });
+    // Runs from the pulled image on this machine: nothing to do.
+    else if (!t.installed && t.container_only && t.in_container && contReady) continue;
     else if (!t.installed)
       items.push({ key: "helper-" + t.key, tone: "info", show: "tl-helper-" + t.key,
-        title: t.label + " is not installed", detail: "Optional. Used by " + ((HELPERS[t.key] || {}).use || "LanEx") + ".",
-        fix: (Array.isArray(t.install_recipe) || t.install_recipe) ? { label: "Install", id: "tl-helper-" + t.key, sel: ".rec-install" } : null });
+        title: t.label + " is not installed",
+        detail: "Optional. " + (t.note || "Used by " + ((HELPERS[t.key] || {}).use || "LanEx") + "."),
+        fix: hostInstallable(t) ? { label: "Install", id: "tl-helper-" + t.key, sel: ".rec-install" } : null });
   }
   return items;
+}
+
+// An Install button would work here: there is a recipe, and the tool is not
+// one this machine can only run from the image (container_only) or cannot have
+// at all (unavailable; e.g. a Mac Homebrew builds nothing for, see macbrew.py).
+export function hostInstallable(t) {
+  return !!t && !t.container_only && !t.unavailable && (Array.isArray(t.install_recipe) || !!t.install_recipe);
 }
 
 // Headline for the verdict band from the attention items.
@@ -1707,9 +1731,11 @@ function buttonHtml(t, { inContainer = false } = {}) {
   // cross-platform path), with conda/Nix as the advanced fallback.
   if (t.container_only) {
     if (inContainer) return "";
-    return "<span class='tl-act tl-act-none' title='No host package. Run it from the container image (Container engine + LibreLane image), or install with conda/Nix: " +
-      esc(t.install_recipe || "") + "'>Image only</span>";
+    return "<span class='tl-act tl-act-none' title='" + (t.note ? esc(t.note)
+      : "No host package. Run it from the container image (Container engine + LibreLane image), or install with conda/Nix: " +
+        esc(t.install_recipe || "")) + "'>Image only</span>";
   }
+  if (t.unavailable) return "<span class='tl-act tl-act-none' title='" + esc(t.note || "") + "'>Not available</span>";
   if (Array.isArray(t.install_recipe) || t.install_recipe) {
     // When the container copy already covers the tool, the native install is an
     // extra, not a requirement — label it so.

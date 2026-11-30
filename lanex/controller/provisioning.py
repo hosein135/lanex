@@ -243,9 +243,24 @@ def _gtkwave_darwin_probe() -> Dict[str, Any]:
 
 def _optional_native(plan: Mapping[str, Any], key: str) -> bool:
     """GTKWave is optional on the person's own machine (install.sh): a failure
-    there is reported, never the reason the rest is not installed. The Windows
-    appliance keeps every selected tool strict."""
-    return key == "gtkwave" and bool(plan.get("host"))
+    there is reported, never the reason the rest is not installed. On the
+    person's own Mac every native tool is: the flow, Icarus simulations and the
+    Verilator lint run from the LibreLane image, and Homebrew builds none of
+    these tools for an Intel Mac or for Apple Silicon before macOS 15 (see
+    macbrew). The Windows appliance keeps every selected tool strict."""
+    if not plan.get("host"):
+        return False
+    return key == "gtkwave" or sys.platform == "darwin"
+
+
+def _mac_cannot_install(plan: Mapping[str, Any], key: str) -> Optional[str]:
+    """On the person's own Mac, the plain reason LanEx cannot install *key*
+    there (no Homebrew bottle for this Mac, no conda/Nix), else None."""
+    if not plan.get("host") or sys.platform != "darwin" or key == "gtkwave":
+        return None
+    from . import macbrew
+
+    return macbrew.missing_hint(key)
 
 
 def readiness_report(plan: Mapping[str, Any], *, functional: bool = True) -> Dict[str, Any]:
@@ -284,6 +299,10 @@ def readiness_report(plan: Mapping[str, Any], *, functional: bool = True) -> Dic
             probe = _binary_probe(name, binary_args.get(key, ("--version",)))
         if _optional_native(plan, key):
             probe["optional"] = True
+        if not probe.get("ready"):
+            why = _mac_cannot_install(plan, key)
+            if why:
+                probe["missing"] = [why]
         checks[f"native:{key}"] = probe
 
     engine = plan["engine"]
@@ -386,7 +405,11 @@ def readiness_report(plan: Mapping[str, Any], *, functional: bool = True) -> Dic
             )
             checks[f"pdk:{selected['variant']}:{library}"] = result
 
-    if functional and "iverilog" in plan["nativeTools"]:
+    # An optional Icarus that is not there (a Mac: it runs from the image) has
+    # nothing to smoke-test; its native check above already says why.
+    iverilog_absent = (_optional_native(plan, "iverilog")
+                       and not checks.get("native:iverilog", {}).get("ready"))
+    if functional and "iverilog" in plan["nativeTools"] and not iverilog_absent:
         with tempfile.TemporaryDirectory(prefix="lanex-setup-check-") as temp:
             source = Path(temp) / "smoke.v"
             output = Path(temp) / "smoke.out"
@@ -406,6 +429,8 @@ def readiness_report(plan: Mapping[str, Any], *, functional: bool = True) -> Dic
                 "compile": compile_probe,
                 "run": run_probe,
             }
+            if _optional_native(plan, "iverilog"):
+                checks["functional:iverilog"]["optional"] = True
     # An optional check (GTKWave on the person's own machine) is reported but
     # never makes the install as a whole "not ready".
     ready = all(bool(item.get("ready") or item.get("optional")) for item in checks.values())
@@ -600,6 +625,13 @@ def finalize(plan: Mapping[str, Any]) -> Dict[str, Any]:
                 break
             if initial["checks"].get(f"native:{key}", {}).get("ready"):
                 skip_step(f"native:{key}", f"{key} is already installed")
+                continue
+            why_not = _mac_cannot_install(plan, key)
+            if why_not:
+                # A Mac Homebrew builds nothing for: asking would be refused, or
+                # compile for hours. Say what LanEx does instead and move on.
+                begin_step(f"native:{key}", f"{key}: not installed on this Mac")
+                print(f"note: {why_not}", flush=True)
                 continue
             begin_step(f"native:{key}", f"Installing {key}")
             announce(key, f"installing and verifying native tool {key}")

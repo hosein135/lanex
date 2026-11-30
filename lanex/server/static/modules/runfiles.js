@@ -214,7 +214,8 @@ async function renderDot(tag, d, body, actions, force) {
     go.addEventListener("click", () => { go.remove(); renderDot(tag, d, body, actions, true); });
     actions.appendChild(go);
   }
-  if (res && res.need === "graphviz" && !actions.querySelector(".install-gv")) {
+  // installable:false = a Mac Homebrew has no Graphviz for (the error says what to do).
+  if (res && res.need === "graphviz" && res.installable !== false && !actions.querySelector(".install-gv")) {
     const gv = document.createElement("button");
     gv.className = "btn btn-primary install-gv";
     gv.textContent = "Install Graphviz";

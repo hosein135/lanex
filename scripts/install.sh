@@ -297,7 +297,7 @@ brew_stage() {
     [ -x /opt/homebrew/bin/brew ] && eval "$(/opt/homebrew/bin/brew shellenv)"
     [ -x /usr/local/bin/brew ]    && eval "$(/usr/local/bin/brew shellenv)"
     if ! command -v brew >/dev/null 2>&1; then
-        warn "Homebrew not found. macOS's bundled Python is 3.9 — too old for LanEx (needs >= 3.10) — so Homebrew is the practical path."
+        warn "Homebrew not found. LanEx uses it on a Mac for XQuartz (the viewers' windows) and Docker Desktop; without it LanEx points you at their own download pages instead."
         if [ "${LANEX_ASSUME_YES:-0}" = "1" ] || { [ -t 0 ] || [ -r /dev/tty ]; }; then
             local ans="y"
             if [ "${LANEX_ASSUME_YES:-0}" != "1" ]; then
@@ -305,7 +305,7 @@ brew_stage() {
                 read -r ans < /dev/tty 2>/dev/null || ans="y"
             fi
             case "$ans" in
-                n*|N*) note "Skipping Homebrew. If 'python3 --version' is >= 3.10 the install can still proceed." ;;
+                n*|N*) note "Skipping Homebrew. LanEx itself installs without it." ;;
                 *)  # Into a file first: run as an inline bash -c argument, a failed
                     # download ran an empty script and "succeeded".
                     local brew_sh
@@ -313,9 +313,9 @@ brew_stage() {
                     if [ -n "$brew_sh" ] && fetch_url "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh" "$brew_sh" \
                             && [ -s "$brew_sh" ]; then
                         /bin/bash "$brew_sh" \
-                            || warn "Homebrew install failed — continuing; the venv fallback still works if python3 >= 3.10 exists."
+                            || warn "Homebrew install failed — continuing without it (LanEx itself does not need it)."
                     else
-                        warn "Could not download the Homebrew installer (check the connection) — continuing; the venv fallback still works if python3 >= 3.10 exists."
+                        warn "Could not download the Homebrew installer (check the connection) — continuing without it."
                     fi
                     [ -n "$brew_sh" ] && rm -f "$brew_sh"
                     [ -x /opt/homebrew/bin/brew ] && eval "$(/opt/homebrew/bin/brew shellenv)"
@@ -326,10 +326,14 @@ brew_stage() {
     fi
     if command -v brew >/dev/null 2>&1; then
         say "System packages (brew)"
-        if ! best_python >/dev/null; then
-            brew install python@3.12 || brew install python || warn "brew python install failed."
-        fi
-        command -v pipx >/dev/null 2>&1 || brew install pipx || warn "brew pipx failed — will fall back to pip/venv."
+        # No `brew install python@3.12` or `brew install pipx` any more: since
+        # Homebrew 7.0 (September 2026) neither has a bottle for an Intel Mac or
+        # for Apple Silicon before macOS 15, so brew refused ("no bottle
+        # available!") or, outside /opt/homebrew and /usr/local, compiled Python
+        # for hours. A Mac with no Python 3.10+ gets LanEx's own pinned CPython
+        # (mac_python_stage), and LanEx goes into a plain venv when there is no
+        # pipx (pipx's formula would also pull a second Python).
+        note "Homebrew $(brew --version 2>/dev/null | head -n 1 | sed 's/^Homebrew //') found; LanEx uses it for XQuartz and Docker Desktop."
         # GTKWave: Homebrew ships it in no form any more (no formula; the old
         # cask was deleted, and Intel Macs get no GTK bottles), so no brew
         # command here. On a Mac GTKWave runs in a small container, set up by
@@ -356,10 +360,31 @@ system_deps() {
 }
 
 # ------------------------------------------------------------------ python --
+# A Mac with no Python 3.10+ (macOS's own is 3.9) gets LanEx's own CPython:
+# python-build-standalone, the relocatable CPython builds uv, Hatch and pipx
+# --fetch-python use. One pinned build, checked against its SHA-256, unpacked
+# into ~/.lanex/python: no Homebrew, no sudo, no compiler, about 25 MB. Homebrew
+# can no longer be the source: since Homebrew 7.0 (September 2026) python@3.12
+# has no bottle for an Intel Mac or for Apple Silicon before macOS 15, so
+# `brew install python@3.12` refused there ("no bottle available!") or compiled
+# for hours. These builds need macOS 10.15+ (Intel) or 11+ (Apple Silicon).
+# To update: a release of https://github.com/astral-sh/python-build-standalone
+# at least two weeks old, the cpython-3.12.x install_only archives for both
+# chips, and their lines from that release's SHA256SUMS.
+MAC_PY_VERSION="3.12.16"
+MAC_PY_BUILD="20261110"
+MAC_PY_SHA256_X86_64="83f2922437e6d546d0fcdb8c11f150a8e52787e8d9ea8651b1974e20908eb1bc"
+MAC_PY_SIZE_X86_64=25078514
+MAC_PY_SHA256_ARM64="e956e60bc9465d577ef8062059aa05cd3a2665b4b8678a2ed24e432368330b8f"
+MAC_PY_SIZE_ARM64=25371130
+MAC_PY_DIR="$HOME/.lanex/python/cpython-${MAC_PY_VERSION}+${MAC_PY_BUILD}"
+
 PY=""
 best_python() {
     local c
-    for c in python3.13 python3.12 python3.11 python3.10 python3; do
+    # LanEx's own CPython first once an earlier run unpacked it, so a re-run
+    # keeps the interpreter the installed LanEx was built on.
+    for c in "$MAC_PY_DIR/bin/python3" python3.13 python3.12 python3.11 python3.10 python3; do
         if command -v "$c" >/dev/null 2>&1 \
            && "$c" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3,10) else 1)' 2>/dev/null; then
             command -v "$c"
@@ -369,16 +394,84 @@ best_python() {
     return 1
 }
 
+mac_chip() {  # arm64 | x86_64: the chip itself, even when this shell runs under Rosetta
+    if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = "1" ]; then echo arm64; else echo x86_64; fi
+}
+
+sha256_of() {  # file -> lowercase hex digest
+    if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | awk '{print $1}'
+    elif command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'
+    else openssl dgst -sha256 "$1" 2>/dev/null | awk '{print $NF}'; fi
+}
+
+mac_python_stage() {  # macOS, no Python 3.10+: LanEx's pinned CPython into ~/.lanex/python
+    local triple sha size url dl file have i got=""
+    case "$(mac_chip)" in
+        arm64) triple="aarch64-apple-darwin"; sha="$MAC_PY_SHA256_ARM64"; size="$MAC_PY_SIZE_ARM64" ;;
+        *)     triple="x86_64-apple-darwin";  sha="$MAC_PY_SHA256_X86_64"; size="$MAC_PY_SIZE_X86_64" ;;
+    esac
+    url="https://github.com/astral-sh/python-build-standalone/releases/download/${MAC_PY_BUILD}/cpython-${MAC_PY_VERSION}%2B${MAC_PY_BUILD}-${triple}-install_only.tar.gz"
+    say "Python ${MAC_PY_VERSION} for LanEx (about 25 MB)"
+    note "This Mac has no Python 3.10 or newer, so LanEx brings its own: a checked download"
+    note "into ${MAC_PY_DIR}. Nothing else on the Mac changes."
+    # One fixed place per build, so a re-run continues a download that stopped.
+    dl="$HOME/.lanex/python/.download-${MAC_PY_BUILD}-${triple}"
+    file="$dl/python.tar.gz"
+    mkdir -p "$dl" || return 1
+    for i in 1 2 3 4 5; do
+        have=0; [ -f "$file" ] && have="$(wc -c < "$file" | tr -d ' ')"
+        # Bigger than the pinned size, or the full size with the wrong digest:
+        # never used, fetched again from the start.
+        if [ "$have" -gt "$size" ] || { [ "$have" -eq "$size" ] && [ "$(sha256_of "$file")" != "$sha" ]; }; then
+            warn "The Python download did not match its pinned size and SHA-256; downloading it again."
+            rm -f "$file"; have=0
+        fi
+        if [ "$have" -lt "$size" ]; then
+            # Short of the full size: continue where it stopped.
+            if command -v curl >/dev/null 2>&1; then
+                curl -fsSL --retry 3 --retry-delay 3 --connect-timeout 20 --max-time 1800 \
+                    -C - -o "$file" "$url" || true
+            else
+                wget -q -c -T 30 -t 3 -O "$file" "$url" || true
+            fi
+        fi
+        if [ -f "$file" ] && [ "$(wc -c < "$file" | tr -d ' ')" -eq "$size" ]; then
+            got="$(sha256_of "$file")"
+            [ "$got" = "$sha" ] && break
+        fi
+        got=""
+        [ "$i" -lt 5 ] && { note "The Python download stopped; trying again (${i} of 5)."; sleep $((i * 3)); }
+    done
+    # Not complete: what arrived stays for the next run to continue.
+    [ "$got" = "$sha" ] || return 1
+    rm -rf "$dl/x"
+    mkdir -p "$dl/x" && tar -xzf "$file" -C "$dl/x" 2>/dev/null \
+        && "$dl/x/python/bin/python3" -c 'import sys, ssl, venv, ensurepip; raise SystemExit(0 if sys.version_info >= (3,10) else 1)' \
+        || { warn "The Python archive matched its SHA-256 but did not unpack into a working Python."; rm -rf "$dl"; return 1; }
+    rm -rf "$MAC_PY_DIR" && mv "$dl/x/python" "$MAC_PY_DIR" || { rm -rf "$dl/x"; return 1; }
+    rm -rf "$dl"
+    note "Python ${MAC_PY_VERSION} is ready: $MAC_PY_DIR/bin/python3"
+    return 0
+}
+
 require_python() {
     PY="$(best_python || true)"
+    if [ -z "$PY" ] && [ "$OS" = "macos" ]; then
+        mac_python_stage && PY="$(best_python || true)"
+    fi
     [ -n "$PY" ] && { note "Using $("$PY" --version 2>&1) at $PY"; return; }
     local have="none"
     command -v python3 >/dev/null 2>&1 && have="$(python3 --version 2>&1)"
+    if [ "$OS" = "macos" ]; then
+        die "LanEx needs Python >= 3.10; found: ${have}, and LanEx's own Python could not be
+   downloaded from github.com (the messages above say why). Check the connection and
+   re-run the same command; what was downloaded is kept. Or install Python 3.12 from
+   https://www.python.org/downloads/macos/ and re-run."
+    fi
     die "LanEx needs Python >= 3.10; found: ${have}.
    Ubuntu/Debian: use Ubuntu 22.04+ / Debian 12+ (older releases ship an EOL python).
      On WSL: install a newer distro:  wsl --install -d Ubuntu-24.04
-   RHEL/CentOS 9: sudo dnf install -y python3.11  (then re-run this script)
-   macOS: install Homebrew, then:  brew install python  (then re-run)"
+   RHEL/CentOS 9: sudo dnf install -y python3.11  (then re-run this script)"
 }
 
 # ------------------------------------------------------------ install lanex --
@@ -393,6 +486,11 @@ resolve_source() {
 
 ensure_pipx() {
     command -v pipx >/dev/null 2>&1 && return 0
+    # macOS: no pipx is installed for LanEx. Homebrew's pipx has no bottle for an
+    # Intel Mac (or Apple Silicon before macOS 15) and pulls in a second Python;
+    # pip --user would put an unpinned pipx into a shared site-packages. LanEx
+    # goes into its own venv instead (~/.lanex/venv), which needs only Python.
+    [ "$OS" = "macos" ] && return 1
     # pip --user works on non-PEP-668 distros; on Debian/Ubuntu it refuses
     # ("externally-managed-environment") → the venv fallback takes over. Never
     # use --break-system-packages: it can corrupt the distro's own Python.
@@ -556,7 +654,7 @@ install_lanex() {
    Read the pip error above. Usual causes: network hiccup (just re-run this
    script), or a dependency without a prebuilt wheel for very new Python
    versions. If it persists, install a Python 3.10-3.12 (e.g. sudo dnf
-   install python3.11 / brew install python@3.12) and re-run."
+   install python3.11; on a Mac, https://www.python.org/downloads/macos/) and re-run."
 }
 
 # -------------------------------------------------------------------- PATH --
@@ -828,7 +926,12 @@ est_compute() {
         docker) command -v docker >/dev/null 2>&1 || { dl=$((dl+95)); disk=$((disk+380)); } ;;
         podman) command -v podman >/dev/null 2>&1 || { dl=$((dl+45)); disk=$((disk+170)); } ;;
     esac
+    local brewless=0
+    [ "$OS" = macos ] && ! mac_brew_bottles && brewless=1
     for w in $CH_NATIVE; do
+        # A Mac Homebrew builds nothing for: these run from the image (or, for
+        # Graphviz, are left out), so they download nothing here.
+        [ "$brewless" = 1 ] && case "$w" in verilator|iverilog|graphviz) continue ;; esac
         case "$w" in
             verilator) dl=$((dl+25)); disk=$((disk+120)) ;;
             iverilog)  dl=$((dl+4));  disk=$((disk+12)) ;;
@@ -1073,10 +1176,32 @@ engine_stage() {
    Then re-run the same command. Finished parts are kept."
 }
 
+mac_brew_bottles() {  # 0 when Homebrew has ready-made builds (bottles) for this Mac
+    # Apple Silicon Homebrew at /opt/homebrew on macOS 15+ (checked 2026-12-01).
+    # Intel Macs (and Intel Homebrew under Rosetta) have been Tier 3 since
+    # Homebrew 7.0 in September 2026: no bottles. LanEx's own check
+    # (lanex/controller/macbrew.py) asks Homebrew per formula; this is the rule
+    # for the installer's messages.
+    [ "$(mac_chip)" = arm64 ] && [ -x /opt/homebrew/bin/brew ] || return 1
+    local major
+    major="$(sw_vers -productVersion 2>/dev/null | cut -d. -f1)"
+    [ -n "$major" ] && [ "$major" -ge 15 ] 2>/dev/null
+}
+
 native_stage() {
     local pkgs="" w
     for w in $CH_NATIVE; do pkgs="$pkgs $w"; done
-    [ "$OS" = "macos" ] && { note "macOS: LanEx installs the tools with Homebrew in the next step."; return 0; }
+    if [ "$OS" = "macos" ]; then
+        if mac_brew_bottles; then
+            note "macOS: LanEx installs the tools with Homebrew in the next step."
+        else
+            note "macOS: Homebrew makes no ready-made builds of these tools for this Mac (Intel, or"
+            note "macOS 14 and older), and building them would take hours. So Icarus Verilog and"
+            note "Verilator run from the LibreLane image, Graphviz is left out (it only draws optional"
+            note "schematics), and GTKWave is set up in a small container in the next step."
+        fi
+        return 0
+    fi
     if [ -n "${pkgs// /}" ]; then
         say "Native tools:${pkgs}"
         # One call first; if one package is missing on this distro, the rest
@@ -1134,6 +1259,11 @@ for name, c in (rep.get("checks") or {}).items():
     miss = c.get("missing") or c.get("detail") or ""
     if isinstance(miss, list):
         miss = ", ".join(str(x) for x in miss)
+    if c.get("optional"):
+        # An extra the finalizer marks optional (GTKWave; on a Mac every native
+        # tool, which there runs from the image): said, never a failed install.
+        sys.stderr.write(("note: %s is not set up: %s\n" % (name, str(miss).strip()[:700])))
+        continue
     bad.append(("%s: not ready %s" % (name, str(miss).strip()[:400])).strip())
 print("\n".join(bad[:8]))
 sys.exit(1 if bad else 0)
@@ -2886,6 +3016,9 @@ uninstall_main() {
         rm -f "$HOME/.local/bin/lanex"
     fi
     rm -rf "$HOME/.lanex/venv" 2>/dev/null
+    # The Python this installer brought for a Mac that had none (it lives in
+    # ~/.lanex even when LANEX_HOME points LanEx's data elsewhere).
+    rm -rf "$HOME/.lanex/python" 2>/dev/null
     rmdir "$HOME/.lanex" 2>/dev/null || true
     if [ -L "$link" ] && lanex_link_is_ours "$link"; then
         if rm -f "$link" 2>/dev/null || { command -v sudo >/dev/null 2>&1 && sudo rm -f "$link"; }; then

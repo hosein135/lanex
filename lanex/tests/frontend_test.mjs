@@ -1659,6 +1659,34 @@ check("tools: the Local tools engine judges native tools, not the image", () => 
   assert.ok(!toolsModule.attentionItems(toolsHealthy()).some((x) => x.key.startsWith("local-")));
 });
 
+check("tools: a Mac Homebrew builds nothing for gets no Install that cannot work", () => {
+  // macbrew.py: no bottle for an Intel Mac / Apple Silicon before macOS 15.
+  const info = toolsHealthy();
+  info.platform = "darwin";
+  const iv = info.tools.find((t) => t.key === "iverilog");
+  Object.assign(iv, { installed: false, in_container: true, container_only: true, install_recipe: "N1", note: "N1" });
+  const gv = info.tools.find((t) => t.key === "graphviz");
+  Object.assign(gv, { installed: false, unavailable: true, install_recipe: "N2", note: "N2" });
+  info.tools.push({ key: "verilator", label: "Verilator", installed: false, in_container: true,
+    container_only: true, install_recipe: "N3", note: "N3" });
+  let by = Object.fromEntries(toolsModule.attentionItems(info).map((x) => [x.key, x]));
+  assert.equal(by["helper-iverilog"], undefined, "Icarus runs from the pulled image: nothing to do");
+  assert.equal(by["helper-graphviz"].fix, null, "no Install button for a tool this Mac can't have");
+  assert.match(by["helper-graphviz"].detail, /N2/, "the plain reason is shown");
+  // Without the image, Icarus is still not something to Install on this Mac.
+  info.container.image_present = false;
+  by = Object.fromEntries(toolsModule.attentionItems(info).map((x) => [x.key, x]));
+  assert.equal(by["helper-iverilog"].fix, null);
+  assert.match(by["helper-iverilog"].detail, /N1/);
+  // Local tools: the reason, and Container as the way out; no Install.
+  by = Object.fromEntries(toolsModule.attentionItems(info, { runMode: "local" }).map((x) => [x.key, x]));
+  assert.equal(by["local-verilator"].fix, null);
+  assert.match(by["local-verilator"].detail, /^N3 .*Container/);
+  assert.equal(toolsModule.hostInstallable({ install_recipe: "brew:x" }), true);
+  assert.equal(toolsModule.hostInstallable({ install_recipe: "x", container_only: true }), false);
+  assert.equal(toolsModule.hostInstallable({ install_recipe: "x", unavailable: true }), false);
+});
+
 check("tools: no PDK at all offers the default variant; ciel missing is a problem", () => {
   const info = toolsHealthy();
   info.pdk = { ciel_installed: false, installed_pdks: [], versions: {} };

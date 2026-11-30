@@ -115,6 +115,10 @@ def test_podman_no_bottle_falls_back_to_official_pkg(monkeypatch):
                                      "This is a Tier 3 configuration"]}])
     fell_back = []
     monkeypatch.setattr(installer, "_brew_path", lambda: "/usr/local/bin/brew")
+    # LanEx's own bottle check said yes (it now asks first; see
+    # test_mac_no_bottles), and brew still refused: the same page.
+    from lanex.controller import macbrew
+    monkeypatch.setattr(macbrew, "can_pour", lambda key, **k: True)
     monkeypatch.setattr(installer, "_run_argv", rec)
     monkeypatch.setattr(installer, "_is_cancelled", lambda key: False)
     monkeypatch.setattr(installer, "_verify_install", lambda key: False)
@@ -144,7 +148,9 @@ def test_podman_success_sets_up_machine(monkeypatch):
         {"ok": True, "rc": 0, "output": []},        # podman machine init
         {"ok": True, "rc": 0, "output": []},        # podman machine start
     ])
-    monkeypatch.setattr(installer, "_brew_path", lambda: "/usr/local/bin/brew")
+    monkeypatch.setattr(installer, "_brew_path", lambda: "/opt/homebrew/bin/brew")
+    from lanex.controller import macbrew
+    monkeypatch.setattr(macbrew, "can_pour", lambda key, **k: True)   # a Mac with bottles
     monkeypatch.setattr(installer, "_run_argv", rec)
     monkeypatch.setattr(installer, "_is_cancelled", lambda key: False)
     monkeypatch.setattr(installer, "_podman_path", lambda: "/opt/homebrew/bin/podman")

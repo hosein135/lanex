@@ -617,21 +617,26 @@ def plan_sim(design_dir: str | Path, body: Dict[str, Any]) -> Dict[str, Any]:
     else:
         has_iverilog = bool(platform_env.usable_which("iverilog") and platform_env.usable_which("vvp"))
         has_verilator = bool(platform_env.usable_which("verilator"))
+        from . import macbrew
+
         if req_engine == "iverilog":
             if has_iverilog:
                 sim_engine, run_mode = "iverilog", "local"
             elif has_container:
                 sim_engine, run_mode = "iverilog", "container"
             else:
-                return {"ok": False, "error": "Icarus Verilog (iverilog/vvp) isn't installed on this machine and no "
-                                              "container engine is available. Install Icarus from the Tools tab, then retry."}
+                # On a Mac Homebrew cannot install it for: the image's Icarus.
+                return {"ok": False, "error": macbrew.missing_hint("iverilog") or (
+                    "Icarus Verilog (iverilog/vvp) isn't installed on this machine and no "
+                    "container engine is available. Install Icarus from the Tools tab, then retry.")}
         elif req_engine == "verilator":
             if has_verilator:
                 sim_engine, run_mode = "verilator", "local"
             else:
-                return {"ok": False, "error": "A Verilator simulation needs Verilator on this machine: the LibreLane "
-                                              "image has no C++ build tools to compile one. Install Verilator from the "
-                                              "Tools tab, or pick Icarus (Auto uses the image's Icarus)."}
+                return {"ok": False, "error": macbrew.missing_hint("verilator") or (
+                    "A Verilator simulation needs Verilator on this machine: the LibreLane "
+                    "image has no C++ build tools to compile one. Install Verilator from the "
+                    "Tools tab, or pick Icarus (Auto uses the image's Icarus).")}
         else:
             if has_iverilog:
                 sim_engine, run_mode = "iverilog", "local"
@@ -640,8 +645,9 @@ def plan_sim(design_dir: str | Path, body: Dict[str, Any]) -> Dict[str, Any]:
             elif has_container:
                 sim_engine, run_mode = "iverilog", "container"
             else:
-                return {"ok": False, "error": "No simulator found. Install Icarus Verilog or Verilator from the "
-                                              "Tools tab, or Docker/Podman for the LibreLane image's Icarus."}
+                return {"ok": False, "error": macbrew.missing_hint("iverilog") or (
+                    "No simulator found. Install Icarus Verilog or Verilator from the "
+                    "Tools tab, or Docker/Podman for the LibreLane image's Icarus.")}
     if run_mode == "local" and not platform_env.usable_which("bash"):
         return {"ok": False, "error": "Local simulation needs a POSIX shell (bash), which isn't available here. "
                                       "Use WSL2, or switch the engine to Container mode."}

@@ -5306,8 +5306,12 @@ def h_lint(handler: Any) -> None:
         elif eng.get("ready"):
             run_mode, engine_name, env = "container", eng["engine"], (eng.get("env") or {})
         elif not has_host:
-            _respond(handler, "Verilator isn't installed and no container engine is available. "
-                              "Install Verilator from the Tools tab (or Docker/Podman).", 400)
+            from ..controller import macbrew
+
+            mac = macbrew.missing_hint("verilator")
+            _respond(handler, ("Docker is not set up yet. " + mac) if mac else
+                     "Verilator isn't installed and no container engine is available. "
+                     "Install Verilator from the Tools tab (or Docker/Podman).", 400)
             return
         else:
             run_mode = "local"

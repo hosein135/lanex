@@ -508,18 +508,23 @@ drivers as a one-click fix from the Tools tab when a viewer needs them.)</td></t
 <td>
 
 ```bash
-# 1. pipx via Homebrew (macOS's bundled Python is 3.9 — too old — so use brew's)
-brew install pipx
-pipx ensurepath; export PATH="$HOME/.local/bin:$PATH"
-# 2. install LanEx from the repo tarball (PyPI once published)
-pipx install https://github.com/lanex-eda/lanex/archive/refs/heads/main.tar.gz
+# 1. Python 3.10+. macOS's bundled one is 3.9: install Python 3.12 from
+#    https://www.python.org/downloads/macos/ (the one-line installer above
+#    brings its own instead, a pinned and checked build, if the Mac has none)
+# 2. install LanEx into its own venv from the repo tarball (PyPI once published)
+python3.12 -m venv ~/.lanex/venv
+~/.lanex/venv/bin/pip install https://github.com/lanex-eda/lanex/archive/refs/heads/main.tar.gz
 # 3. launch (Container engine recommended — install one of:)
 #    brew install --cask docker-desktop   # then open Docker.app once
-#    brew install podman && podman machine init && podman machine start
-lanex
+#    podman's own installer: https://podman.io/docs/installation
+~/.lanex/venv/bin/lanex
 ```
 
-No Homebrew? Install it first: https://brew.sh (one command). LibreLane's heavy
+Not `brew install python@3.12` or `brew install pipx`: since Homebrew 7.0
+(September 2026) neither has a prebuilt bottle for an Intel Mac or for Apple
+Silicon on macOS 14 and older, so brew refuses them there ("no bottle
+available!") or compiles Python for hours. Homebrew's casks (Docker Desktop,
+XQuartz) are unaffected. LibreLane's heavy
 tools run in the container image, so Docker/Podman is the smooth path on macOS;
 the Tools tab can install one for you (it handles the Docker.app first-run and
 the podman VM setup). Desktop layout viewers launched <i>from the container</i>
@@ -813,7 +818,9 @@ Your `python3` is older than 3.10 (Ubuntu 20.04 ships 3.8, RHEL/CentOS 9 ships
 3.9, macOS's bundled one is 3.9). Fixes: use a current distro release
 (Ubuntu 22.04+/Debian 12+ — on WSL: `wsl --install -d Ubuntu-24.04`);
 RHEL-family: `sudo dnf install python3.11`, then
-`pipx install --python python3.11 …`; macOS: `brew install python`.
+`pipx install --python python3.11 …`; macOS: the one-line installer brings
+its own Python 3.12 (a pinned, checked build in `~/.lanex/python`), or install
+Python 3.12 from https://www.python.org/downloads/macos/.
 </details>
 
 <details>
@@ -936,12 +943,31 @@ affects the interactive desktop viewers launched from the container.
 * **`Error: It seems there is already a Binary at '/usr/local/bin/docker-credential-…'`** —
   leftovers from a previous Docker install. LanEx retries with `--force`
   automatically; manually: `brew install --cask docker-desktop --force`.
-* **`Error: podman: no bottle available!`** — your Homebrew configuration is
-  "Tier 3" (an OS/CPU combo brew stopped prebuilding for, e.g. an Intel Mac on
-  a recent macOS). LanEx now falls back automatically to podman's **official
-  installer package** (prebuilt for both Intel and Apple Silicon, installs to
-  `/opt/podman`) — no Go toolchain, no source build. Manual equivalent:
-  download the `.pkg` from [podman.io](https://podman.io/docs/installation).
+* **`Error: <formula>: no bottle available!`** (Intel Mac, or Apple Silicon on
+  macOS 14 and older) — since Homebrew 7.0 (September 2026) an Intel Mac is a
+  Tier 3 configuration: Homebrew builds no bottles for it, and stops running on
+  it in or after September 2027. Its Apple Silicon bottles are for macOS 15 and
+  newer. Without a bottle brew refuses, or (outside `/opt/homebrew` and
+  `/usr/local`) compiles for hours. LanEx asks Homebrew, per formula, whether it
+  has a bottle for this Mac before using it, and otherwise:
+  * **Icarus Verilog** and **Verilator** (the lint) run from the LibreLane image,
+    like the flow's own tools; a Verilator *simulation* needs a native
+    Verilator, so simulate with Icarus there (Auto picks it);
+  * **Yosys** comes from pip (`yowasp-yosys`, prebuilt for every Mac), and the
+    image has its own;
+  * **Graphviz** is left out: it only draws the optional `.dot` schematics
+    (download the `.dot` from the run's files instead);
+  * **podman**: podman's own installer page
+    ([podman.io](https://podman.io/docs/installation), prebuilt for both chips);
+  * **Python** (the one-line installer): its own pinned CPython build, see above.
+  With conda or Nix set up, the Tools tab installs these from conda-forge /
+  nixpkgs instead. The profile installer (Recommended/Complete) never stops at
+  a native tool on a Mac: the image and PDKs still install, and it says which
+  tools run from the image.
+* **KLayout's Homebrew cask is disabled** (since 2026-10-12: it fails macOS's
+  Gatekeeper check). LanEx no longer installs it; on a Mac KLayout opens from
+  the LibreLane image in XQuartz. For KLayout as a Mac app, download it from
+  [klayout.de](https://www.klayout.de/build.html).
 * **No Homebrew at all** — not a blocker: the Docker card falls back to the
   official **Docker Desktop DMG** (silent install via Docker's bundled
   installer CLI) and the podman card to the official `.pkg`.

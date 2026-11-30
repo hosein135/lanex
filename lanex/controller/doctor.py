@@ -595,8 +595,25 @@ def check_tools(ctx: Dict[str, Any]) -> Dict[str, Any]:
              "verilator": "Verilator"}
     if not missing:
         return result("tools", t, "ok", "Verilator, Icarus Verilog, GTKWave, Graphviz", data=have)
+    tail = " (optional; Tools > Helpers installs them)"
+    if sys.platform == "darwin":
+        # A Mac Homebrew builds nothing for (macbrew): say where they come from.
+        try:
+            from . import macbrew
+
+            notes = {m: macbrew.tool_note("graphviz" if m == "dot" else m) or {} for m in missing}
+            image = [label[m] for m in missing if notes[m].get("container_only")]
+            gone = [label[m] for m in missing if notes[m].get("unavailable")]
+            if image or gone:
+                tail = (" (optional; Homebrew has no ready-made build of "
+                        + ("them" if len(image) + len(gone) > 1 else "it") + " for this Mac"
+                        + ("; " + " and ".join(image) + " run" + ("" if len(image) > 1 else "s")
+                           + " from the LibreLane image" if image else "")
+                        + ")")
+        except Exception:
+            pass
     return result("tools", t, "info", "Not installed: " + ", ".join(label[m] for m in missing) +
-                  " (optional; Tools > Helpers installs them)", data=have)
+                  tail, data=have)
 
 
 def check_server(ctx: Dict[str, Any]) -> Dict[str, Any]:

@@ -338,13 +338,12 @@ lanex</code></pre>
               </div>
               <h3>macOS (Manual)</h3>
             </div>
-            <p>Requires Python ≥ 3.10. A container engine is recommended to execute EDA tools inside the managed container image.</p>
+            <p>Requires Python ≥ 3.10 (macOS's own is 3.9: get 3.12 from python.org, or use the one-line installer above, which brings its own). A container engine is recommended to execute EDA tools inside the managed container image.</p>
             <div class="cmd">
-              <pre><code>brew install pipx
-pipx ensurepath; export PATH="$HOME/.local/bin:$PATH"
-pipx install https://github.com/lanex-eda/lanex/archive/refs/heads/main.tar.gz
-lanex</code></pre>
-              <button class="copy-btn" data-copy="brew install pipx&#10;pipx ensurepath; export PATH=&quot;$HOME/.local/bin:$PATH&quot;&#10;pipx install https://github.com/lanex-eda/lanex/archive/refs/heads/main.tar.gz&#10;lanex">Copy</button>
+              <pre><code>python3.12 -m venv ~/.lanex/venv
+~/.lanex/venv/bin/pip install https://github.com/lanex-eda/lanex/archive/refs/heads/main.tar.gz
+~/.lanex/venv/bin/lanex</code></pre>
+              <button class="copy-btn" data-copy="python3.12 -m venv ~/.lanex/venv&#10;~/.lanex/venv/bin/pip install https://github.com/lanex-eda/lanex/archive/refs/heads/main.tar.gz&#10;~/.lanex/venv/bin/lanex">Copy</button>
             </div>
           </article>
           <!-- Fedora -->

@@ -91,11 +91,17 @@ def test_graphviz_is_an_installable_tool():
     assert isinstance(gv["install"], dict)  # per-platform recipe → Install button
 
 
-def test_graphviz_install_strategies_present():
+def test_graphviz_install_strategies_present(monkeypatch):
+    from lanex.controller import macbrew
+
     apt = installer._strategy_apt({"apt": True}, "graphviz")
     assert apt and apt[-1] == "graphviz"
+    # brew only where Homebrew has a bottle for this Mac (test_mac_no_bottles).
+    monkeypatch.setattr(macbrew, "can_pour", lambda key, **k: True)
     brew = installer._strategy_brew({"brew": True}, "graphviz")
     assert brew and brew[-1] == "graphviz"
+    monkeypatch.setattr(macbrew, "can_pour", lambda key, **k: False)
+    assert installer._strategy_brew({"brew": True}, "graphviz") is None
     nix = installer._strategy_nix({"nix": True}, "graphviz")
     assert nix and nix[-1].endswith("graphviz")
 

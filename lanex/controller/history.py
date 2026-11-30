@@ -1362,11 +1362,16 @@ def render_dot(run_dir: str | Path, rel_path: str, *, force: bool = False) -> Di
     from . import platform_env
     dot_bin = platform_env.usable_which("dot")  # ignore a Windows dot.exe on WSL
     if not dot_bin:
+        from . import macbrew
+
+        mac = macbrew.missing_hint("graphviz")   # a Mac Homebrew has no Graphviz for
         return {
             "ok": False,
             "need": "graphviz",
-            "error": "graphviz 'dot' is not installed on the machine running the GUI — "
-                     "install graphviz to view diagrams, or download the .dot file.",
+            # No "Install Graphviz" button where that install cannot work.
+            "installable": not mac,
+            "error": mac or ("graphviz 'dot' is not installed on the machine running the GUI — "
+                             "install graphviz to view diagrams, or download the .dot file."),
         }
     try:
         # -Gnslimit*/-Gmclimit cap graphviz's layout iterations so a pathological
