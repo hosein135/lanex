@@ -617,9 +617,25 @@ def case_e11_custom_cell_macro() -> str:
     if design.exists():
         shutil.rmtree(design)
     shutil.copytree(REPO / "spm", design)
+    # LanEx checks macros before a run and refuses one its power grid cannot
+    # reach. Its own advice for a block it knows no grid for is "write a
+    # PDN_CFG and set it in your config"; a stub is enough for a run that
+    # stops after lint, and LibreLane only needs the file to exist.
+    (design / "pdn_ci.tcl").write_text("# stub PDN config for the E11 fixture\n", encoding="utf-8")
+    with open(design / "config.yaml", "a", encoding="utf-8") as fh:
+        fh.write("\nPDN_CFG: dir::pdn_ci.tcl\n")
     s, d = http("POST", "/api/set-design-dir", {"path": str(design)})
     assert s == 200, f"set-design-dir → {s} {d}"
+    try:
+        return _e11_body(design, base64, hashlib)
+    finally:
+        # Whatever happened, the later cases run on the canary again (a
+        # failure here once made E12 and E13 run on this macro project).
+        if getattr(CTX, "canary_design", None):
+            http("POST", "/api/set-design-dir", {"path": str(CTX.canary_design)})
 
+
+def _e11_body(design: Path, base64: Any, hashlib: Any) -> str:
     b64 = lambda b: base64.b64encode(b).decode("ascii")  # noqa: E731
     s, d = http("POST", "/api/custom-cells/save", {
         "design_dir": str(design), "name": "ci_cell",
@@ -629,18 +645,25 @@ def case_e11_custom_cell_macro() -> str:
     assert s == 200 and (d or {}).get("ok", True), f"custom-cells/save → {s} {d}"
     s, d = http("POST", "/api/custom-macros/save", {
         "design_dir": str(design), "name": "ci_mac",
-        "instances": [{"name": "u_ci_mac", "location": None, "orientation": "N"}],
+        # Placed, on the sky130 site grid (0.46 x 2.72 um): an unplaced macro
+        # is refused before the run (PDN-0235 would stop it).
+        "instances": [{"name": "u_ci_mac", "location": [9.2, 13.6], "orientation": "N"}],
         "views": {
             "gds": {"filename": "ci_mac.gds", "content_b64": b64(b"\x00GDS")},
-            "lef": {"filename": "ci_mac.lef", "content_b64": b64(b"MACRO ci_mac\nEND ci_mac\n")},
+            # A SIZE, or LanEx's pre-run macro check refuses the run outright.
+            "lef": {"filename": "ci_mac.lef",
+                    "content_b64": b64(b"MACRO ci_mac\n  CLASS BLOCK ;\n  SIZE 20 BY 20 ;\nEND ci_mac\n")},
         },
     })
     assert s == 200 and (d or {}).get("ok", True), f"custom-macros/save → {s} {d}"
 
+    # checks_ack is the page's "Run anyway": the pre-run check rightly warns
+    # that u_ci_mac is not in the RTL and that the die is sized by the flow.
+    # Neither matters to a run that stops after lint, which is all this needs.
     body = {"tag": "macrocheck",
             "overrides": {"PDK": PDK, "STD_CELL_LIBRARY": SCL},
             "sources": [], "extras": [], "mode": "full", "run_mode": "container",
-            "to": "Verilator.Lint"}
+            "to": "Verilator.Lint", "checks_ack": True}
     start_flow(body, "macrocheck run")
     status = poll_flow_done(FLOW_TIMEOUT)
     failed = {k: v for k, v in (status.get("step_statuses") or {}).items()
@@ -676,9 +699,6 @@ def case_e11_custom_cell_macro() -> str:
     assert meta.get("extra_config_hash") == want_hash, \
         "gui-run.json overlay hash != overlay file on disk"
 
-    if getattr(CTX, "canary_design", None):
-        s, _d = http("POST", "/api/set-design-dir", {"path": str(CTX.canary_design)})
-        assert s == 200
     return "cell in EXTRA_LEFS/EXCLUDED, macro in MACROS w/ instance, overlay hash verified"
 
 
