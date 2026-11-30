@@ -1841,6 +1841,9 @@ def _mesh_of(s: "_Session", box: Optional[List[float]], visible: Optional[List[i
                     ln, dt = (int(x) for x in under.split("/"))
                     li = s.layout.find_layer(ln, dt)
                     taken[under] = kdb.Region(s.top.begin_shapes_rec(li)) if li is not None else kdb.Region()
+                    if clip is not None:
+                        # Zoomed in: only the area on screen, not the whole chip.
+                        taken[under] = taken[under] & clip
                 r = r - taken[under]
             r.merge()
             if r.is_empty():

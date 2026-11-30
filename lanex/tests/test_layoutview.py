@@ -424,6 +424,21 @@ def test_stage_def_cells_reach_3d_on_their_slabs(tmp_path, monkeypatch):
     slab = sum(area(tri, got[k]) for k in ("li1.drawing", "li1.pin", "li1.label"))
     assert slab == pytest.approx(union.area() * s.dbu * s.dbu, rel=1e-4)
 
+    # Zoomed in (the left half): the same rule, inside the area on screen only.
+    bb = s.top.dbbox()
+    box = [bb.left, bb.bottom, bb.left + bb.width() / 2, bb.top]
+    blob = lv.mesh(info["sid"], box, None)
+    n = struct.unpack("<I", blob[:4])[0]
+    zhead = json.loads(blob[4:4 + n])
+    ztri = struct.unpack("<%df" % zhead["triFloats"], blob[4 + n:4 + n + 4 * zhead["triFloats"]])
+    assert zhead["clipped"] is True
+    zgot = {L["label"]: L for L in zhead["layers"]}
+    zclip = kdb.Region(kdb.DBox(*box).to_itype(s.dbu))
+    zunion = (union & zclip)
+    zunion.merge()
+    zslab = sum(area(ztri, zgot[k]) for k in ("li1.drawing", "li1.pin", "li1.label") if k in zgot)
+    assert zslab == pytest.approx(zunion.area() * s.dbu * s.dbu, rel=1e-4)
+
     # The final GDS has real cells: a pin datatype keeps the exact match (out).
     (run / "final" / "gds").mkdir(parents=True)
     ly = kdb.Layout()
