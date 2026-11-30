@@ -136,7 +136,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                         help="pull the version-matched LibreLane container image and exit "
                              "(headless toolchain setup for Container run mode); skips the GUI")
     parser.add_argument("--install-tool", metavar="TOOL", default=None,
-                        help="install one supporting tool headlessly and exit (e.g. gds3d, "
+                        help="install one supporting tool headlessly and exit (e.g. "
                              "gtkwave, iverilog, graphviz) — the same strategies as the "
                              "Tools tab's Install button; skips the GUI")
     parser.add_argument("--provision-finalize", metavar="MANIFEST", default=None,
@@ -555,7 +555,7 @@ def _install_tool_cli(key: str) -> int:
 
     The EXACT code path the Tools tab's Install button runs (strategy chain,
     sudo escalation via terminal/pkexec/askpass, honest guidance on failure) —
-    so ``lanex --install-tool gds3d`` from the install script behaves like the
+    so ``lanex --install-tool gtkwave`` from a script behaves like the
     in-app click. Progress events normally ride the SSE bus; here we poll the
     same bus with a cursor and print them, so a terminal user sees the build.
     Returns 0 on success, 1 on failure, 2 when the environment can't load.
@@ -569,7 +569,13 @@ def _install_tool_cli(key: str) -> int:
         sys.stderr.write(f"cannot load the installer: {ex}\n")
         return 2
 
-    known = {t["key"] for t in tools.EDA_TOOLS} | {"gds3d", "docker", "podman"}
+    # A tool LanEx dropped (an older install.sh or a habit still asks for it):
+    # one plain line, and success, so nothing that called this stops on it.
+    if key in tools.RETIRED_TOOLS:
+        sys.stdout.write(tools.RETIRED_TOOLS[key] + "\n")
+        return 0
+
+    known = {t["key"] for t in tools.EDA_TOOLS} | {"docker", "podman"}
     if key not in known:
         sys.stderr.write(f"unknown tool '{key}'. Installable tools: "
                          + ", ".join(sorted(known)) + "\n")

@@ -11,8 +11,7 @@
       failure; is_windows_mount_path detects WSL DrvFs / .exe binaries.
 * #2  a Windows build on the WSL PATH is reported NOT installed (with a flag),
       so the GUI offers the Linux install instead of a false "installed".
-* #3/#4  GDS3D's missing X11/GL dev headers map to the right Debian packages and
-      the guidance names libx11-dev (the X11/keysym.h error).
+* #3/#4  (GDS3D's build headers: dropped with GDS3D on 2026-12-01.)
 * #5  graphviz is an installable EDA tool (binary `dot`) with apt/brew/conda/nix
       recipes and a verify that checks for `dot`.
 
@@ -82,30 +81,6 @@ def test_non_wsl_windows_path_not_filtered(monkeypatch):
     res = tools._probe(["definitely_not_a_real_binary_xyz"], ["--version"])
     assert res["installed"] is False
     assert not res.get("windows_only")
-
-
-# --------------------------------------------------------------- #3/#4 GDS3D deps
-def test_gds3d_header_package_mapping():
-    # Every X11/GL header GDS3D includes maps to a real Debian dev package.
-    assert installer._GDS3D_HEADER_PACKAGES["X11/keysym.h"] == "libx11-dev"
-    assert "GL/glut.h" in installer._GDS3D_HEADER_PACKAGES
-    assert "libx11-dev" in installer._GDS3D_APT_PACKAGES
-    assert "freeglut3-dev" in installer._GDS3D_APT_PACKAGES
-
-
-def test_gds3d_dep_guidance_names_libx11(monkeypatch):
-    g = installer._gds3d_dep_guidance(["libx11-dev", "freeglut3-dev"])
-    assert "libx11-dev" in g
-    assert "X11/keysym.h" in g
-    # Cross-distro guidance, not apt-only.
-    assert "dnf" in g and "pacman" in g
-
-
-def test_missing_gds3d_packages_when_header_absent(monkeypatch):
-    monkeypatch.setattr(installer.sys, "platform", "linux")
-    monkeypatch.setattr(installer, "_header_present", lambda h: h != "X11/keysym.h")
-    missing = installer._missing_gds3d_dev_packages()
-    assert missing == ["libx11-dev"]
 
 
 # ----------------------------------------------------------------- #5 graphviz

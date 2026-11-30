@@ -5,14 +5,15 @@
 # You may obtain a copy of the License at
 #
 #      http://www.apache.org/licenses/LICENSE-2.0
-"""Round 27 — WSL GDS3D foolproofing (software GL + auto-install legacy fonts).
+"""Round 27 — WSL GL foolproofing (software GL).
 
-These make GDS3D (and other host GL tools) open on WSL without the user having to
-run ``wsl --shutdown`` or ``apt-get install xfonts-base`` by hand.
+Host GL tools (KLayout, the OpenROAD GUI) open on WSL without the user having
+to run ``wsl --shutdown`` by hand. (The legacy X11 fonts half of this round
+was for GDS3D, dropped on 2026-12-01.)
 """
 from __future__ import annotations
 
-from lanex.controller import installer, platform_env
+from lanex.controller import platform_env
 
 
 # --- Fix A: force software GL under WSL so a stale WSLg vGPU can't deadlock GL --
@@ -50,24 +51,3 @@ def test_wsl_remediation_mentions_shutdown():
     txt = platform_env.wsl_gl_remediation()
     assert "wsl --shutdown" in txt and "wsl --update" in txt
 
-
-# --- Fix B: auto-install the legacy X11 fonts GDS3D needs --------------------
-
-def test_ensure_fonts_noop_when_present(monkeypatch):
-    monkeypatch.setattr(platform_env, "x11_fixed_fonts_present", lambda: True)
-    res = installer.ensure_x11_fixed_fonts()
-    assert res["ok"] is True and res.get("already") is True
-
-
-def test_ensure_fonts_noop_when_unknown(monkeypatch):
-    # None = can't tell → never block on an uncertain probe.
-    monkeypatch.setattr(platform_env, "x11_fixed_fonts_present", lambda: None)
-    assert installer.ensure_x11_fixed_fonts()["ok"] is True
-
-
-def test_ensure_fonts_guidance_when_no_apt(monkeypatch):
-    monkeypatch.setattr(platform_env, "x11_fixed_fonts_present", lambda: False)
-    monkeypatch.setattr(installer.shutil, "which", lambda _n: None)
-    res = installer.ensure_x11_fixed_fonts()
-    assert res["ok"] is False
-    assert "xfonts-base" in res.get("manual", "")

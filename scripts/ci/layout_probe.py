@@ -9,7 +9,7 @@
 """Layout-file validity probe for the differential CI.
 
 Plain-language purpose: when a user clicks "open my chip in KLayout / Magic /
-GDS3D / OpenROAD", the GUI picks a layout file from the finished run and hands
+OpenROAD", the GUI picks a layout file from the finished run and hands
 its path to that tool. This probe re-derives THE SAME file the GUI would pick
 (mirrors ``routes._final_gds`` / ``_final_odb``) and checks it is real content
 a viewer can actually draw — non-empty, and (for GDS) a genuine GDSII stream —

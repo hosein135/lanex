@@ -1,4 +1,4 @@
-// layouttools.js — open a run in a desktop layout tool (KLayout, Magic, GDS3D,
+// layouttools.js — open a run in a desktop layout tool (KLayout, Magic,
 // OpenROAD GUI), choosing where it runs.
 //
 // For each tool we merge host availability (desktop-tools) with container
@@ -7,13 +7,13 @@
 //      guaranteed compatible with the PDK techfiles), else
 //   2. the INSTALLED host tool, else
 //   3. say it isn't installed and go to the Tools tab.
-// GDS3D is host-only (not in the image); OpenROAD is container-only. Both
-// launch paths open the PDK's layer colours and load the run's DRC/XOR markers.
+// OpenROAD is container-only. Both launch paths open the PDK's layer colours
+// and load the run's DRC/XOR markers.
 
 import { api } from "./api.js";
 import { toast } from "./toast.js";
 
-const LABEL = { klayout: "KLayout", magic: "Magic", gds3d: "GDS3D", openroad: "OpenROAD GUI" };
+const LABEL = { klayout: "KLayout", magic: "Magic", openroad: "OpenROAD GUI" };
 
 // { tool: { where: "container"|"host"|"nodisplay"|"install", title } }
 export async function toolRoutes() {

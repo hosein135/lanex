@@ -1486,7 +1486,6 @@ await checkAsync("tools: full fixture renders 10 tools, 7 PDK cards, 14 GF180 li
     tools: [
       { key: "klayout", available: false },
       { key: "magic", available: false },
-      { key: "gds3d", available: true },
     ],
   });
 
@@ -1610,7 +1609,7 @@ const toolsHealthy = () => ({
 });
 
 check("tools: a healthy system has nothing to fix and reads 'Ready to run'", () => {
-  const items = toolsModule.attentionItems(toolsHealthy(), { desktop: { gds3d: { available: true } } });
+  const items = toolsModule.attentionItems(toolsHealthy());
   assert.deepEqual(items, [], "a healthy container setup lists nothing");
   const r = toolsModule.readiness(items);
   assert.equal(r.tone, "pass");
@@ -1623,6 +1622,8 @@ check("tools: problems carry their fix; image and PDK drift are told apart", () 
   info.container.docker.usable = false;
   info.pdk.versions.sky130A.installed = "0000";
   info.tools.find((t) => t.key === "graphviz").installed = false;
+  // An older caller may still pass the desktop viewers; GDS3D is no longer
+  // part of LanEx (2026-12-01), so it is never an item to fix.
   const items = toolsModule.attentionItems(info, { desktop: { gds3d: { available: false } } });
   const by = Object.fromEntries(items.map((x) => [x.key, x]));
   assert.equal(by.engine.tone, "fail");
@@ -1633,7 +1634,7 @@ check("tools: problems carry their fix; image and PDK drift are told apart", () 
   assert.equal(by["pdk-sky130A"].tone, "warn");
   assert.deepEqual(by["pdk-sky130A"].fix, { label: "Update sky130A", id: "tl-pdk-sky130A", sel: ".pdk-install-btn" });
   assert.equal(by["helper-graphviz"].tone, "info", "a missing helper is optional, not a problem");
-  assert.equal(by.gds3d.tone, "info");
+  assert.equal(by.gds3d, undefined, "GDS3D is not offered any more");
   const r = toolsModule.readiness(items);
   assert.equal(r.tone, "fail");
   assert.equal(r.title, "2 problems to fix");

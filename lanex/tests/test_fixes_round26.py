@@ -13,7 +13,7 @@
 # limitations under the License.
 """Round-26 lock-in tests — follow-up WSL/UX fixes.
 
-* GDS3D (and any tool a one-click install drops in ``~/.local/bin``) must report
+* A tool a one-click install drops in ``~/.local/bin`` must report
   *installed* even when that dir isn't on the server's ``$PATH``:
   ``platform_env.resolve_user_bin`` checks ``$PATH`` (WSL-filtered) then the user
   install dirs, and ``desktop._resolve_bin`` / ``available_tools`` use it.
@@ -46,19 +46,19 @@ def test_resolve_user_bin_falls_back_to_user_dir(monkeypatch, tmp_path):
     monkeypatch.setattr(platform_env, "usable_which", lambda name, path=None: None)
     localbin = tmp_path / ".local" / "bin"
     localbin.mkdir(parents=True)
-    _make_exec(str(localbin / "gds3d"))
+    _make_exec(str(localbin / "gtkwave"))
     monkeypatch.setattr(platform_env, "user_bin_dirs", lambda: [str(localbin)])
-    assert platform_env.resolve_user_bin("gds3d") == str(localbin / "gds3d")
+    assert platform_env.resolve_user_bin("gtkwave") == str(localbin / "gtkwave")
 
 
 def test_resolve_user_bin_honours_alts(monkeypatch, tmp_path):
-    # The GDS3D Makefile emits the capitalised name; alts must be tried.
+    # A binary that goes by another name (here a capitalised one): alts are tried.
     monkeypatch.setattr(platform_env, "usable_which", lambda name, path=None: None)
     d = tmp_path / "bin"
     d.mkdir()
-    _make_exec(str(d / "GDS3D"))
+    _make_exec(str(d / "MyTool"))
     monkeypatch.setattr(platform_env, "user_bin_dirs", lambda: [str(d)])
-    assert platform_env.resolve_user_bin("gds3d", ["GDS3D"]) == str(d / "GDS3D")
+    assert platform_env.resolve_user_bin("mytool", ["MyTool"]) == str(d / "MyTool")
 
 
 def test_resolve_user_bin_none_when_absent(monkeypatch, tmp_path):
@@ -71,19 +71,19 @@ def test_user_bin_dirs_includes_local_bin(monkeypatch, tmp_path):
     monkeypatch.setenv("LIBRELANE_GUI_HOME", str(tmp_path / "gh"))
     dirs = platform_env.user_bin_dirs()
     assert any(d.endswith(os.path.join(".local", "bin")) for d in dirs)
-    # GDS3D build tree (where the binary + techfiles land) is searched too.
-    assert any("GDS3D" in d for d in dirs)
+    # LanEx no longer builds GDS3D, so its old build folder is not searched.
+    assert not any("GDS3D" in d for d in dirs)
 
 
 # ---------------------------------------- desktop reports the off-PATH install
-def test_desktop_available_finds_local_bin_gds3d(monkeypatch, tmp_path):
-    """The Tools + Layout availability of GDS3D comes from desktop.available_tools
-    → _resolve_bin. A gds3d in ~/.local/bin (off the server PATH) must show as
-    available, not 'missing'."""
+def test_desktop_available_finds_local_bin_magic(monkeypatch, tmp_path):
+    """The Tools + Layout availability of a viewer comes from
+    desktop.available_tools → _resolve_bin. A magic in ~/.local/bin (off the
+    server PATH) must show as available, not 'missing'."""
     monkeypatch.setattr(platform_env, "usable_which", lambda name, path=None: None)
     localbin = tmp_path / ".local" / "bin"
     localbin.mkdir(parents=True)
-    _make_exec(str(localbin / "gds3d"))
+    _make_exec(str(localbin / "magic"))
     monkeypatch.setattr(platform_env, "user_bin_dirs", lambda: [str(localbin)])
     tools = {t["key"]: t for t in desktop.available_tools()}
-    assert tools["gds3d"]["available"] is True
+    assert tools["magic"]["available"] is True

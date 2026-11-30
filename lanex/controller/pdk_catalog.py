@@ -177,7 +177,7 @@ PRESET_DESCRIPTIONS = {
     "minimal": "Install LanEx now. Add tools and PDKs later.",
 }
 
-DEFAULT_NATIVE_TOOLS = ["verilator", "iverilog", "graphviz", "gtkwave", "gds3d"]
+DEFAULT_NATIVE_TOOLS = ["verilator", "iverilog", "graphviz", "gtkwave"]
 
 # Canonical preset expansions
 PRESET_EXPANSIONS: Dict[str, Dict[str, Any]] = {

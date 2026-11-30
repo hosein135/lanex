@@ -18,7 +18,6 @@ existence-guarded flags — these tests lock the whole handoff surface:
 * KLayout   — layer properties (-l) and the run's DRC/XOR report databases
               (-m), host and container.
 * Magic     — -rcfile only when the magicrc exists.
-* GDS3D     — -p process file required.
 
 The fixture is a synthetic LibreLane run dir shaped like the real one
 (numbered step dirs, reports in the PRODUCING step's dir, not final/).
@@ -229,7 +228,7 @@ def test_host_open_in_tool_only_attaches_markers_for_run_files(tmp_path, monkeyp
     assert "marker_dbs" not in res2
 
 
-# ------------------------------------------------------- Magic / GDS3D argv --
+# --------------------------------------------------------------- Magic argv --
 
 def test_magic_argv_rcfile_only_when_present(tmp_path) -> None:
     argv = desktop._build_argv("magic", "magic", "x.gds", {"magicrc": None}, True)
@@ -237,7 +236,3 @@ def test_magic_argv_rcfile_only_when_present(tmp_path) -> None:
     argv2 = desktop._build_argv("magic", "magic", "x.gds", {"magicrc": "/pdk/x.magicrc"}, True)
     assert argv2[:3] == ["magic", "-rcfile", "/pdk/x.magicrc"]
 
-
-def test_gds3d_argv_requires_process_file() -> None:
-    argv = desktop._build_argv("gds3d", "GDS3D", "x.gds", {"gds3d_process": "/t/sky130.txt"}, True)
-    assert argv == ["GDS3D", "-p", "/t/sky130.txt", "-i", "x.gds"]

@@ -331,14 +331,6 @@ def check_system(ctx: Dict[str, Any]) -> Dict[str, Any]:
             return result("system", t, "warn", summary + "; LanEx's container engines need macOS 13 or newer.",
                           next_text="Update macOS to 13 (Ventura) or newer, or use the Local tools engine.",
                           data=data)
-        if platform.machine() == "arm64":
-            rosetta = _rosetta_present()
-            data["rosetta"] = rosetta
-            if rosetta is False:
-                return result("system", t, "warn",
-                              summary + "; the 3D view (GDS3D) needs Rosetta on Apple Silicon.",
-                              next_text="Run: softwareupdate --install-rosetta (this accepts Apple's licence).",
-                              command="softwareupdate --install-rosetta", data=data)
         return result("system", t, "ok", summary, data=data)
     if platform_env.is_wsl():
         distro = os.environ.get("WSL_DISTRO_NAME", "")
@@ -357,18 +349,6 @@ def check_system(ctx: Dict[str, Any]) -> Dict[str, Any]:
             summary += f", systemd {state}"
         return result("system", t, "ok", summary, data=data)
     return result("system", t, "ok", f"{os_name} ({platform.machine()})", data=data)
-
-
-def _rosetta_present() -> Optional[bool]:
-    try:
-        from .installer import _rosetta_present as rp
-        return rp()
-    except Exception:
-        pass
-    if not Path("/usr/bin/pgrep").exists():
-        return None
-    rc, _, _ = _run(["/usr/bin/pgrep", "-q", "oahd"], 3)
-    return rc == 0
 
 
 def check_memory(ctx: Dict[str, Any]) -> Dict[str, Any]:
@@ -603,18 +583,11 @@ def check_tools(ctx: Dict[str, Any]) -> Dict[str, Any]:
         which = shutil.which
     for name in ("verilator", "iverilog", "gtkwave", "dot"):
         have[name] = bool(which(name))
-    try:
-        from . import platform_env
-        # The same lookup Setup's readiness check and the Tools tab use: GDS3D
-        # is ~/.local/bin/gds3d, often not on a plain shell's PATH.
-        have["gds3d"] = bool(platform_env.resolve_user_bin("gds3d", ["GDS3D"]))
-    except Exception:
-        have["gds3d"] = False
     missing = [k for k, v in have.items() if not v]
-    label = {"dot": "Graphviz", "gds3d": "GDS3D", "iverilog": "Icarus Verilog", "gtkwave": "GTKWave",
+    label = {"dot": "Graphviz", "iverilog": "Icarus Verilog", "gtkwave": "GTKWave",
              "verilator": "Verilator"}
     if not missing:
-        return result("tools", t, "ok", "Verilator, Icarus Verilog, GTKWave, Graphviz, GDS3D", data=have)
+        return result("tools", t, "ok", "Verilator, Icarus Verilog, GTKWave, Graphviz", data=have)
     return result("tools", t, "info", "Not installed: " + ", ".join(label[m] for m in missing) +
                   " (optional; Tools > Helpers installs them)", data=have)
 

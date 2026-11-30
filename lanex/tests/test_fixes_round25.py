@@ -24,9 +24,7 @@ Three root causes, all pure / tool-free (no verilator, Docker, PDK, or network):
 * B. **apt needs root, GUI couldn't prompt** (#1 graphviz, #6 iverilog —
      "exit None"). ``installer._escalate_argv`` gains root via the controlling
      terminal, else a graphical pkexec, else None (copy-paste fallback).
-* C. **GDS3D** (#3 segfault-on-open). ``x11_fixed_fonts_present`` /
-     ``_x11_fixed_fonts_missing`` drive the ``xfonts-base`` remediation, surfaced
-     both in the installer deps and the ``desktop.open_in_tool`` launch guard.
+* C. (GDS3D's legacy X11 fonts: dropped with GDS3D on 2026-12-01.)
 """
 from __future__ import annotations
 
@@ -36,7 +34,7 @@ import time
 
 import pytest
 
-from lanex.controller import desktop, events, installer, lint, platform_env, simulate
+from lanex.controller import events, installer, lint, platform_env, simulate
 
 
 # ===================================================================== A. PATH
@@ -188,37 +186,6 @@ def test_escalate_argv_pkexec_only_rewrites_plain_sudo(monkeypatch):
     monkeypatch.setattr(platform_env, "host_display_available", lambda: True)
     monkeypatch.setattr(installer, "_check_cmd", lambda name: name == "pkexec")
     assert installer._escalate_argv(["sh", "-c", "apt-get update && sudo apt-get install x"]) is None
-
-
-# ===================================================================== C. GDS3D
-def test_x11_fixed_fonts_missing_tri_state(monkeypatch):
-    monkeypatch.setattr(platform_env, "x11_fixed_fonts_present", lambda: False)
-    assert installer._x11_fixed_fonts_missing() is True
-    # None (can't tell) must NOT be treated as missing — never block on uncertainty.
-    monkeypatch.setattr(platform_env, "x11_fixed_fonts_present", lambda: None)
-    assert installer._x11_fixed_fonts_missing() is False
-    monkeypatch.setattr(platform_env, "x11_fixed_fonts_present", lambda: True)
-    assert installer._x11_fixed_fonts_missing() is False
-
-
-def test_gds3d_font_package_is_xfonts_base():
-    assert installer._GDS3D_FONT_PACKAGES == ["xfonts-base"]
-
-
-def test_open_gds3d_guards_on_missing_x11_fonts(monkeypatch, tmp_path):
-    """The launch guard returns the xfonts-base remediation instead of launching
-    GDS3D into the segfault when the legacy X11 fonts are absent."""
-    gds = tmp_path / "design.gds"
-    gds.write_text("")  # f.is_file() gate
-    monkeypatch.setattr(desktop, "_resolve_bin", lambda spec: "/usr/bin/gds3d")
-    monkeypatch.setattr(platform_env, "host_display_available", lambda: True)
-    monkeypatch.setattr(desktop, "_pdk_tech_files", lambda pdk, pdk_root: {})
-    monkeypatch.setattr(desktop, "gds3d_process_file", lambda pdk: str(tmp_path / "sky130.txt"))
-    monkeypatch.setattr(platform_env, "x11_fixed_fonts_present", lambda: False)
-    out = desktop.open_in_tool("gds3d", str(gds), pdk="sky130A")
-    assert out["ok"] is False
-    assert out["need"] == "x11-fonts"
-    assert "xfonts-base" in out["error"]
 
 
 # ============================================================ caveat: sim PATH

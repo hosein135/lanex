@@ -448,19 +448,18 @@ def test_setup_failure_dialog_leaves_out_json_and_cuts_long_lines():
     assert "if Length(L) > 160 then" in body
 
 
-def test_doctor_finds_gds3d_where_setup_puts_it(monkeypatch):
-    """Setup builds GDS3D into ~/.local/bin/gds3d, off a plain shell's PATH; the
-    doctor said "Not installed: GDS3D" on a VM where Setup had just checked it."""
+def test_doctor_tools_check_no_longer_asks_for_gds3d(monkeypatch):
+    """GDS3D was dropped (2026-12-01): the doctor is all clear with the four
+    native tools and never names GDS3D, installed or not."""
     from lanex.controller import platform_env
 
     monkeypatch.setattr(platform_env, "usable_which", lambda n, path=None: f"/usr/bin/{n}")
-    monkeypatch.setattr(platform_env, "resolve_user_bin",
-                        lambda n, alts=None, path=None: "/home/lanex/.local/bin/gds3d" if n == "gds3d" else None)
     r = doctor.check_tools({})
-    assert r["status"] == "ok" and r["data"]["gds3d"] is True
-    monkeypatch.setattr(platform_env, "resolve_user_bin", lambda n, alts=None, path=None: None)
+    assert r["status"] == "ok" and "gds3d" not in r["data"]
+    assert "GDS3D" not in r["summary"]
+    monkeypatch.setattr(platform_env, "usable_which", lambda n, path=None: None)
     r = doctor.check_tools({})
-    assert r["status"] == "info" and "GDS3D" in r["summary"]
+    assert r["status"] == "info" and "GDS3D" not in r["summary"]
 
 
 def test_settings_saves_at_once_lose_nothing(home):
