@@ -30,14 +30,28 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 
-# Every shipped file a user sees or an installer runs.
-_SHIPPED = (
-    sorted((REPO / "lanex" / "server" / "static").rglob("*"))
-    + [REPO / "scripts" / "install.sh"]
-    + sorted((REPO / "windows" / "installer").rglob("*"))
-    + sorted((REPO / "windows" / "setup").rglob("*"))
-    + sorted((REPO / "windows" / "provision").rglob("*"))
-)
+_ROOTS = ("lanex/server/static", "scripts/install.sh", "windows/installer",
+          "windows/setup", "windows/provision")
+
+
+def _shipped():
+    """Every shipped file a user sees or an installer runs: the tracked ones in
+    a git checkout (a release build leaves ignored outputs such as
+    windows/setup/build-manifest.json next to the sources), else all of them."""
+    import subprocess
+
+    try:
+        out = subprocess.run(["git", "-C", str(REPO), "ls-files", "-z", "--", *_ROOTS],
+                             capture_output=True, timeout=30)
+        if out.returncode == 0 and out.stdout:
+            return sorted(REPO / p for p in out.stdout.decode("utf-8").split("\0") if p)
+    except Exception:
+        pass
+    files = []
+    for root in _ROOTS:
+        r = REPO / root
+        files += [r] if r.is_file() else sorted(r.rglob("*"))
+    return files
 _TEXT = {".js", ".mjs", ".html", ".css", ".sh", ".iss", ".ps1", ".json", ".txt", ".md"}
 
 # A line may still name gds3d only to (a) name the 3D view's stack-file kind
@@ -47,7 +61,7 @@ _ALLOWED = re.compile(r'gds3d:|startsWith\("gds3d"\)|!= "gds3d"|no longer|retire
 
 
 def _hits():
-    for path in _SHIPPED:
+    for path in _shipped():
         if not path.is_file() or path.suffix.lower() not in _TEXT:
             continue
         for n, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
@@ -61,7 +75,7 @@ def test_no_shipped_ui_or_installer_offers_gds3d():
 
 
 def test_the_scan_sees_the_files_it_guards():
-    names = {p.name for p in _SHIPPED if p.is_file()}
+    names = {p.name for p in _shipped() if p.is_file()}
     assert {"tools.js", "layout.js", "install.sh", "lanex.iss", "setup.ps1", "provision.sh"} <= names
 
 

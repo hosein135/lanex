@@ -36,11 +36,11 @@ def test_gtkwave_apt_strategy():
     assert argv is not None and argv[-1] == "gtkwave" and "install" in argv
 
 
-def test_gtkwave_brew_strategy_is_formula_not_cask():
-    argv = installer._strategy_brew({"os": "darwin", "brew": True}, "gtkwave")
-    assert argv is not None and argv[-1] == "gtkwave"
-    # The old CASK is broken on modern macOS; the 2024 core FORMULA is the path.
-    assert "--cask" not in argv
+def test_gtkwave_has_no_brew_strategy():
+    # Homebrew ships GTKWave in no form (no formula; the cask was deleted), so
+    # the generic brew strategy must not offer a command that always fails.
+    # macOS builds it instead (gtkwave_mac, test_macos_install.py).
+    assert installer._strategy_brew({"os": "darwin", "brew": True}, "gtkwave") is None
 
 
 def test_gtkwave_nix_strategy():
@@ -53,7 +53,9 @@ def test_gtkwave_verify_and_uninstall_wired():
     # Verified through gtkwave_mac: on macOS the legacy cask launcher never counts.
     assert '"gtkwave": _gtkwave_usable' in src
     assert '"gtkwave": ["sudo", apt, "remove", "-y", "gtkwave"]' in src
-    assert '"gtkwave": ["brew", "uninstall", "gtkwave"]' in src
+    # macOS removes LanEx's own build, never a brew package.
+    assert '"gtkwave": ["brew", "uninstall", "gtkwave"]' not in src
+    assert "return _uninstall_gtkwave_macos()" in src
 
 
 def test_gtkwave_in_desktop_whitelist():
