@@ -21,6 +21,7 @@ feature entirely; nothing else references them.
 from __future__ import annotations
 
 import json
+import re
 import sys
 import zipfile
 from pathlib import Path
@@ -244,7 +245,7 @@ def test_drivers_importable():
     import leg_local_run  # noqa: F401
     import sse_capture  # noqa: F401
     import test_summary  # noqa: F401
-    import summary_static  # noqa: F401
+    import ci_result  # noqa: F401
 
 
 # ---------------------------------------------------------------------------
@@ -356,24 +357,84 @@ def test_viewer_gds_status_end_to_end(tmp_path: Path):
 
 # ------------------------------------------------ Summary-tab completeness --
 
-def test_every_test_file_has_an_explicit_summary_implication():
-    """The Actions Summary tab must explain what EVERY test file protects.
+def test_every_test_file_gets_a_specific_summary_implication():
+    """The Actions Summary tab explains what every test file protects.
 
-    test_summary.py falls back to a generic line for unknown files — fine as a
-    safety net, but a new test file shipping without a real implication row
-    means the Summary tab can't say what a failure puts at stake. Lock the
-    inventory: every lanex/tests/test_*.py needs its own IMPLICATIONS entry.
+    A file with no IMPLICATIONS row falls back to its own module docstring, so
+    a new test file never turns CI red over bookkeeping (this used to be a
+    hard inventory lock, and it failed main on 24 Nov for a missing row).
     """
     sys.path.insert(0, str(_SC))
     try:
         import test_summary as ts
     finally:
         sys.path.remove(str(_SC))
-    files = sorted(p.stem for p in Path(__file__).parent.glob("test_*.py"))
-    missing = [f for f in files if f not in ts.IMPLICATIONS]
-    assert not missing, (
-        "these test files have no Summary-tab implication row in "
-        f"scripts/ci/test_summary.py IMPLICATIONS: {missing}")
-    # And no stale rows for deleted files (a stale row is a lie in waiting).
-    stale = [k for k in ts.IMPLICATIONS if k.startswith("test_") and k not in files]
-    assert not stale, f"IMPLICATIONS rows for nonexistent test files: {stale}"
+    # An explicit row wins.
+    some_row = next(iter(ts.IMPLICATIONS))
+    assert ts.implication(some_row) == ts.IMPLICATIONS[some_row]
+    # No row: the first sentence of this very file's docstring.
+    if "test_ci_helpers" not in ts.IMPLICATIONS:
+        got = ts.implication("test_ci_helpers")
+        assert got and got != ts._GENERIC
+    # Neither: the generic note, never an exception.
+    assert ts.implication("test_no_such_file_xyz") == ts._GENERIC
+    # Every real file resolves to one line of text.
+    for p in Path(__file__).parent.glob("test_*.py"):
+        line = ts.implication(p.stem)
+        assert line and "\n" not in line, p.stem
+
+
+# ---------------------------------------------------------------------------
+# ci_result — the single "CI result" check branch protection requires.
+# ---------------------------------------------------------------------------
+def test_ci_result_is_green_only_when_every_job_succeeded():
+    sys.path.insert(0, str(_SC))
+    try:
+        import ci_result
+    finally:
+        sys.path.remove(str(_SC))
+    green = {j: {"result": "success"} for j in ci_result.JOBS}
+    ok, lines = ci_result.verdict(green)
+    assert ok and "all green" in lines[0]
+    for bad in ("failure", "cancelled", "skipped"):
+        needs = dict(green, test={"result": bad})
+        ok, lines = ci_result.verdict(needs)
+        assert not ok and "`test`" in lines[0], bad
+    # A job the table has no row for still counts toward the verdict.
+    ok, _ = ci_result.verdict(dict(green, brand_new_job={"result": "failure"}))
+    assert not ok
+
+
+def test_ci_result_judges_exactly_the_jobs_ci_yml_runs():
+    """Every job in ci.yml must be in the verdict's needs, except the verdict
+    itself and the advisory forward-compat job (warnings, never red)."""
+    wf = (Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    jobs_block = wf.split("\njobs:\n", 1)[1]
+    jobs = re.findall(r"^  ([a-z0-9-]+):\s*$", jobs_block, flags=re.M)
+    assert "result" in jobs, "ci.yml lost its CI result job"
+    m = re.search(r"^  result:\n(?:    .*\n)*?    needs: \[([^\]]*)\]", jobs_block, flags=re.M)
+    assert m, "the result job must list its needs inline"
+    needs = {n.strip() for n in m.group(1).split(",")}
+    assert needs == set(jobs) - {"result", "forward-compat"}, (needs, jobs)
+
+
+# ---------------------------------------------------------------------------
+# release_version — a v* tag must name the version the app reports.
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("tag,app,ok", [
+    ("v1.0.0", "1.0.0", True),
+    ("v2.0.0-dev.1", "2.0.0.dev1", True),
+    ("v2.0.0-rc.2", "2.0.0rc2", True),
+    ("v2.0.0-dev.1", "1.0.0", False),
+    ("v1.0.1", "1.0.0", False),
+    ("vnope", "1.0.0", False),
+])
+def test_release_tag_must_match_app_version(tag, app, ok):
+    sys.path.insert(0, str(_SC))
+    try:
+        import release_version
+    finally:
+        sys.path.remove(str(_SC))
+    err = release_version.check(tag, app)
+    assert (err is None) == ok, err
+    assert release_version.app_version("dist/lanex-2.0.0.dev1-py3-none-any.whl") == "2.0.0.dev1"

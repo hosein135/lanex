@@ -1,173 +1,295 @@
-# CI: prove the suite is green and every JS module parses, on the Python
-# versions the package supports (fast, container-free — the tests that need a
-# toolchain are skipped/guarded). A separate `rtl2gds` job runs a REAL RTL->GDS
-# flow (the bundled SPM design) inside the official LibreLane image. A full SPM
-# run is only ~2-3 min, so it runs on EVERY trigger: every PR, every main push,
-# a daily schedule, and manual dispatch. Runners are ephemeral and we upload no
-# artifacts, so nothing accumulates across runs. Zero third-party Actions beyond
-# the official setup-python/checkout/setup-node.
+# CI: the gate every push to main or dev and every pull request goes through.
+#
+# One job decides: "CI result" (the last job) is green only when every other
+# job here succeeded, and it writes one table saying what each job protects.
+# Branch protection needs to require that single check and nothing else.
+#
+#   lint             workflows, Python syntax/undefined names, shell, JS, hygiene
+#   test             pytest on 3.10-3.13 with the package versions users get
+#   frontend         the display functions against golden fixtures (Node 24)
+#   package          the wheel carries its assets, installs, reports its version
+#   gtkwave-handoff  real sim -> real GTKWave shows exactly what was simulated
+#   lifecycle        install.sh install, start, doctor, uninstall (Linux, macOS)
+#   rtl2gds          a full RTL->GDS run of SPM in the LibreLane image
+#   forward-compat   advisory only: next librelane, next Python. Never red.
+#
+# The heavier proofs live in differential.yml (four flow paths + live API) and
+# windows-installer.yml (launcher, Setup, provisioning, the release bake).
+#
+# Ground rules kept from the first CI: only GitHub's own actions (checkout,
+# setup-*, upload-artifact); never a `container:` job with the nix-based
+# LibreLane image (it cannot run the Node that GitHub injects), so the flow
+# runs through `docker run` from the host.
 name: CI
 
 on:
   push:
-    branches: [main, windows-installer-support]
+    branches: [main, dev]
   pull_request:
   schedule:
-    - cron: "0 6 * * *" # daily, 06:00 UTC
+    - cron: "0 6 * * *" # daily on main, to catch upstream drift with no new commit
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+# A newer push to the same branch or PR supersedes the run in flight. main is
+# the exception: every main commit keeps its own finished result.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PYTHONUTF8: "1"
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+  lint:
+    name: Lint (workflows, Python, shell, JS)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
-          python-version: ${{ matrix.python-version }}
-
-      - name: Set up Node (for `node --check` JS syntax validation only)
-        uses: actions/setup-node@v4
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: scripts/ci/requirements-lint.txt
+      - uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          node-version: "24"
+          package-manager-cache: false
+      - name: Install the lint tools (exact versions)
+        run: python -m pip install -r scripts/ci/requirements-lint.txt
 
-      - name: Install (pulls in librelane as the only dependency)
+      # actionlint also runs shellcheck over every `run:` block, so a broken
+      # workflow is caught here instead of as a red run after the push.
+      - name: Workflows (actionlint)
+        run: actionlint -color
+
+      # Only rules that are always a real bug: syntax errors and names that do
+      # not exist. Style is not a reason to turn CI red.
+      - name: Python (syntax errors, undefined names)
+        run: ruff check --select E9,F63,F7,F82 --output-format github lanex scripts windows
+
+      # provision.sh and selftest.sh run unattended, as root, on a stranger's
+      # machine, so they are held to every shellcheck level; the rest to errors.
+      - name: Shell scripts (shellcheck)
         run: |
-          python -m pip install --upgrade pip
-          pip install .
-          pip install pytest
+          shellcheck -S style windows/provision/*.sh
+          shellcheck -S error scripts/*.sh windows/setup/*.sh
 
-      - name: Python tests
-        env:
-          # This renderer probe is version-independent. Run it once so four
-          # simultaneous Chromium processes cannot starve a shared runner pool.
-          LANEX_SKIP_BROWSER_LAYOUT: ${{ matrix.python-version != '3.12' && '1' || '0' }}
-        run: python -m pytest lanex/tests -q --junitxml=pytest-report.xml
-
-      # Rich Summary-tab report: every test group + what a failure there means.
-      # Only the 3.12 leg writes it (the matrix runs 4×); always() so a failing
-      # run still gets the grouped breakdown instead of a bare red X.
-      - name: Test summary (implications of every group)
-        if: ${{ always() && matrix.python-version == '3.12' }}
+      # A CRLF shell script fails inside WSL on its own shebang ("bad
+      # interpreter"). .gitattributes pins LF; this proves the pin holds.
+      - name: Shell scripts are LF
         run: |
-          python scripts/ci/test_summary.py pytest-report.xml \
-            --title "Unit tests — Python ${{ matrix.python-version }} leg (the matrix runs 3.10–3.13)"
-          python scripts/ci/summary_static.py
+          if git ls-files -z '*.sh' '*.bash' | xargs -0 grep -lU $'\r'; then
+            echo "::error::the files above contain CR line endings"; exit 1
+          fi
 
-      - name: JavaScript syntax check
+      - name: Every JavaScript module parses
         run: |
-          for f in lanex/server/static/app.js lanex/server/static/modules/*.js lanex/server/static/modules/ide/*.js; do
-            node --check "$f"
-          done
+          git ls-files 'lanex/server/static/*.js' 'lanex/server/static/**/*.js' \
+            | grep -v '/vendor/' | while read -r f; do node --check "$f" || exit 1; done
 
-      - name: Frontend behaviour test (executes the display functions)
-        env:
-          # The matrix runs this 4x; only the 3.12 leg writes the per-check
-          # Summary-tab table (the checks themselves run on every leg).
-          FRONTEND_TEST_SUMMARY: ${{ matrix.python-version == '3.12' && '1' || '0' }}
-        run: node lanex/tests/frontend_test.mjs
-
-      - name: Static hygiene (no emoji pictographs — round-26 rule, locks D10)
+      # The UI uses the shared line-icon set (modules/icons.js), never emoji.
+      # Typographic glyphs (⚠ ⬇ ✕ ✓ ↻ ⛭) sit outside this range on purpose.
+      - name: No emoji pictographs in the UI
         run: |
-          # Fail if any U+1F300–U+1FAFF pictograph creeps back into first-party
-          # static assets. Typographic glyphs (⚠ ⬇ ✕ ✓ ↻ ⛭) are intentional and
-          # out of this range. vendor/ (echarts etc.) is third-party, excluded.
           hits=$(grep -rlP "[\x{1F300}-\x{1FAFF}]" lanex/server/static \
                    --include='*.js' --include='*.html' --include='*.css' \
                    | grep -v '/vendor/' || true)
           if [ -n "$hits" ]; then
-            echo "Emoji pictographs found (use modules/icons.js instead):"; echo "$hits"; exit 1
+            echo "::error::emoji pictographs found (use modules/icons.js):"; echo "$hits"; exit 1
           fi
-          echo "no emoji pictographs — OK"
 
-      - name: Build the wheel and confirm bundled data is present
+  test:
+    name: Tests (Python ${{ matrix.python }}, ${{ matrix.pins }} packages)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # install.sh installs the tested versions (windows/setup/constraints.txt)
+          # and falls back to the newest that fit when they cannot install. On
+          # 3.10 they never can (rapidfuzz 3.14 needs 3.11), so 3.10 is tested
+          # the way 3.10 users actually get LanEx.
+          - { python: "3.10", pins: newest }
+          - { python: "3.11", pins: tested }
+          - { python: "3.12", pins: tested }
+          - { python: "3.13", pins: tested }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            windows/setup/constraints.txt
+            scripts/ci/requirements-test.txt
+
+      - name: Install LanEx and the test tools
+        env:
+          PINS: ${{ matrix.pins }}
         run: |
-          python -m pip install build
+          python -m pip install --upgrade pip
+          if [ "$PINS" = tested ]; then export PIP_CONSTRAINT="$PWD/windows/setup/constraints.txt"; fi
+          python -m pip install . -r scripts/ci/requirements-test.txt
+          {
+            echo "<details><summary>Python ${{ matrix.python }} packages ($PINS)</summary>"
+            echo; echo '```'; python -m pip freeze; echo '```'; echo "</details>"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Python tests
+        env:
+          # The real-browser layout probes do not depend on the Python version.
+          # Run them once so four Chromium processes cannot starve one runner.
+          LANEX_SKIP_BROWSER_LAYOUT: ${{ matrix.python != '3.12' && '1' || '0' }}
+        run: python -m pytest lanex/tests -q --durations=10 --junitxml=pytest-report.xml
+
+      # The 3.12 leg always writes the grouped table (every group and what a
+      # failure there means); the other legs write theirs only when they fail.
+      - name: Test summary
+        if: ${{ always() && (matrix.python == '3.12' || failure()) }}
+        run: |
+          python scripts/ci/test_summary.py pytest-report.xml \
+            --title "Unit tests, Python ${{ matrix.python }} (${{ matrix.pins }} packages)"
+
+      - name: Keep the report of a failed run
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pytest-report-py${{ matrix.python }}
+          path: pytest-report.xml
+          if-no-files-found: ignore
+          retention-days: 7
+
+  frontend:
+    name: Frontend behaviour (Node 24)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Display functions against the golden fixtures
+        env:
+          FRONTEND_TEST_SUMMARY: "1"
+        run: node lanex/tests/frontend_test.mjs
+
+  package:
+    name: Package (wheel)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            windows/setup/constraints.txt
+            scripts/ci/requirements-test.txt
+      - name: Build the wheel
+        run: |
+          python -m pip install -r scripts/ci/requirements-test.txt
           python -m build --wheel
+
+      # One sentinel per fragile asset class: the recursive package-data globs
+      # are exactly what once dropped assets from the wheel. A trailing "/"
+      # means "at least one member under this directory".
+      - name: The wheel carries every bundled asset
+        run: |
           python - <<'PY'
-          import zipfile, glob, sys
+          import glob, sys, zipfile
           whl = sorted(glob.glob("dist/*.whl"))[-1]
           names = zipfile.ZipFile(whl).namelist()
-          # One sentinel per fragile asset class (the recursive package-data globs
-          # are exactly what historically dropped assets from the wheel). Plain
-          # strings are exact-file checks; a trailing "/" means "at least one
-          # member under this directory".
           needed = [
               "lanex/server/static/index.html",
               "lanex/server/static/app.js",
               "lanex/server/static/styles.css",
-              "lanex/server/static/modules/api.js",     # modules/
-              "lanex/server/static/modules/ide/",       # nested modules
-              "lanex/server/static/vendor/",            # echarts + fonts + logos
-              "lanex/controller/templates/",            # project templates w/ .v sources
+              "lanex/server/static/modules/api.js",
+              "lanex/server/static/modules/ide/",
+              "lanex/server/static/vendor/",
+              "lanex/controller/templates/",
           ]
           def present(n):
               if n.endswith("/"):
-                  return any((("/" + n) in ("/" + x)) or x.startswith(n) for x in names)
-              return any(x.endswith(n) for x in names)
+                  return any(x.startswith(n) for x in names)
+              return n in names
           missing = [n for n in needed if not present(n)]
           if missing:
-              print("MISSING from wheel:", missing); sys.exit(1)
-          print("wheel OK:", whl)
+              print("::error::missing from the wheel:", missing); sys.exit(1)
+          print("wheel OK:", whl, f"({len(names)} files)")
           PY
 
-  # GTKWave handoff fidelity: a REAL iverilog sim runs through LanEx's own sim
-  # endpoint, then REAL GTKWave (on an Xvfb display) is driven in Tcl batch
-  # mode to report the traces and marker VALUES it displays — cross-checked
-  # against an independent VCD parse. Proves the one-click "Open in GTKWave"
-  # shows exactly the data the simulator wrote (nothing trusts LanEx's own
-  # parser to check itself). ~1 min, so it runs on every trigger.
+      - name: The wheel installs clean and reports pyproject's version
+        run: |
+          python -m venv "$RUNNER_TEMP/v"
+          "$RUNNER_TEMP/v/bin/python" -m pip install -c windows/setup/constraints.txt dist/*.whl
+          want=$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          got=$("$RUNNER_TEMP/v/bin/lanex" --version)
+          echo "$got"
+          case "$got" in
+            "lanex $want"|"lanex $want "*) ;;
+            *) echo "::error::lanex --version says '$got', pyproject.toml says $want"; exit 1 ;;
+          esac
+          echo "- wheel: \`$(basename dist/*.whl)\`, reports \`$got\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lanex-wheel
+          path: dist/*.whl
+          if-no-files-found: error
+          retention-days: 14
+
+  # A REAL iverilog sim runs through LanEx's own sim endpoint, then REAL
+  # GTKWave (on an Xvfb display) is driven in Tcl batch mode to report the
+  # traces and marker VALUES it displays, cross-checked against an independent
+  # VCD parse. Nothing trusts LanEx's own parser to check itself.
   gtkwave-handoff:
-    name: GTKWave handoff fidelity (real sim -> real GTKWave)
-    runs-on: ubuntu-latest
+    name: GTKWave handoff (real sim -> real GTKWave)
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - name: Install LanEx + simulator + viewer + virtual display
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            windows/setup/constraints.txt
+      - name: Install LanEx, simulator, viewer, virtual display
         run: |
-          python -m pip install --upgrade pip
-          pip install .
+          python -m pip install -c windows/setup/constraints.txt .
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends iverilog gtkwave xvfb
-      - name: Probe (sim over HTTP -> save file -> real GTKWave under Xvfb)
+      - name: Sim over HTTP -> saved file -> real GTKWave under Xvfb
         run: xvfb-run -a python scripts/ci/gtkwave_probe.py
 
   # The whole life of a macOS/Linux install, as a person does it: the real
   # install.sh (this checkout, Minimal profile), LanEx starting and answering,
   # then the one-command uninstall, after which nothing of LanEx may be left
-  # but the projects folder. Tester report 2026-11-24: the old manual removal
-  # left 3.5 GB behind and no test noticed.
+  # but the projects folder.
   lifecycle:
     name: Install, start, uninstall (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-24.04, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - name: shellcheck install.sh (errors)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends shellcheck
-          shellcheck -S error scripts/install.sh
       - name: Install with the real installer (this checkout, Minimal)
         env:
           LANEX_FROM: ${{ github.workspace }}
@@ -179,7 +301,7 @@ jobs:
           set -e
           lanex --version
           lanex --no-browser --port 8799 > "$RUNNER_TEMP/lanex.log" 2>&1 &
-          for i in $(seq 1 90); do
+          for _ in $(seq 1 90); do
             curl -fsS http://127.0.0.1:8799/api/health > /dev/null 2>&1 && break
             sleep 1
           done
@@ -222,53 +344,85 @@ jobs:
           if grep -s -l "Added by the LanEx installer" "$HOME/.bashrc" "$HOME/.zshrc"; then
             left="$left (PATH line)"
           fi
-          if [ -n "$left" ]; then echo "left behind:$left"; exit 1; fi
+          if [ -n "$left" ]; then echo "::error::left behind:$left"; exit 1; fi
           echo "clean: nothing of LanEx is left"
 
-  # I2 — advance warning when librelane's pre-release/main breaks a private-API
-  # touchpoint LanEx depends on. Non-blocking (continue-on-error): it never fails
-  # a PR, it just surfaces the break early via the compat canary.
-  compat-canary:
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Install LanEx against pre-release librelane
-        run: |
-          python -m pip install --upgrade pip
-          pip install .
-          pip install --pre --upgrade librelane || echo "no pre-release available; using released"
-          pip install pytest
-      - name: Compat canary (probe + version-range shims)
-        run: python -m pytest lanex/tests/test_compat.py -q
-
-  # Complete RTL->GDS smoke: run the bundled SPM example through the runner's
-  # local path (the real "Run flow" code path) to a GDSII. The flow needs the
-  # whole EDA toolchain + a PDK, so it runs inside the official LibreLane image
-  # via `docker run` — NOT a `container:` job: that makes GitHub inject a Node
-  # runtime the nix-based image can't exec ("no such file or directory"). Here
-  # checkout runs on the host; only our shell runs in the image. It runs on
-  # every trigger (every PR, main push, the daily schedule, manual dispatch) —
-  # a full SPM run is only ~2-3 min. Nothing persists: the runner is ephemeral
-  # (every run is a clean VM) and we upload no artifacts, so run output (image,
-  # PDK, the multi-hundred-MB run dir) is discarded when the job ends — no
-  # cross-run disk accumulation.
+  # The bundled SPM design through the runner's local path (the real "Run
+  # flow" code path) to a GDSII, inside the official LibreLane image via
+  # `docker run`. About 3 minutes, so it runs on every trigger.
   rtl2gds:
-    name: Full RTL->GDS smoke (SPM, sky130)
-    runs-on: ubuntu-latest
+    name: Full RTL->GDS (SPM, sky130)
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Run RTL->GDS in the LibreLane image
         run: |
-          df -h / # visibility: runner starts with ~14 GB free; SPM needs a fraction
-          # Keep this image tag in sync with the librelane floor in
-          # pyproject.toml (dependencies: librelane>=3.0.4,<3.1).
+          df -h /
+          # Keep this tag equal to the librelane pin in pyproject.toml.
           docker run --rm \
             -v "$GITHUB_WORKSPACE":/work -w /work \
             -e LANEX_RTL2GDS=1 -e PDK_ROOT=/work/.pdk \
             ghcr.io/librelane/librelane:3.0.4 \
             bash scripts/ci-rtl2gds.sh
+
+  # Early warning, never a red X: each check that fails becomes a yellow
+  # warning on the run instead. Not part of the CI result on purpose.
+  forward-compat:
+    name: Forward compatibility (advisory)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: |
+            3.14
+            3.12
+      - name: Newest librelane pre-release against the compat probe
+        id: librelane
+        continue-on-error: true
+        run: |
+          python3.12 -m venv "$RUNNER_TEMP/pre"
+          "$RUNNER_TEMP/pre/bin/pip" install . -r scripts/ci/requirements-test.txt
+          "$RUNNER_TEMP/pre/bin/pip" install --pre --upgrade librelane
+          "$RUNNER_TEMP/pre/bin/pip" show librelane | sed -n 2p
+          "$RUNNER_TEMP/pre/bin/python" -m pytest lanex/tests/test_compat.py -q
+      - name: Python 3.14 installs from prebuilt wheels
+        id: py314
+        continue-on-error: true
+        run: |
+          python3.14 -m venv "$RUNNER_TEMP/p314"
+          "$RUNNER_TEMP/p314/bin/pip" install --only-binary :all: .
+          "$RUNNER_TEMP/p314/bin/lanex" --version
+      - name: Report
+        env:
+          LIBRELANE: ${{ steps.librelane.outcome }}
+          PY314: ${{ steps.py314.outcome }}
+        run: |
+          {
+            echo "## Forward compatibility (advisory)"
+            echo "- newest librelane pre-release vs. the compat probe: $LIBRELANE"
+            echo "- Python 3.14 from prebuilt wheels: $PY314"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$LIBRELANE" != success ]; then
+            echo "::warning::The newest librelane breaks a LanEx compat touchpoint (see the first step). Fix before raising the librelane pin."
+          fi
+          if [ "$PY314" != success ]; then
+            echo "::warning::LanEx does not install on Python 3.14 from wheels alone (see the second step); users there need a compiler."
+          fi
+
+  result:
+    name: CI result
+    if: always()
+    needs: [lint, test, frontend, package, gtkwave-handoff, lifecycle, rtl2gds]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/ci
+      - name: Every job green
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 scripts/ci/ci_result.py

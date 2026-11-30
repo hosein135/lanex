@@ -1,0 +1,3 @@
+# Test-job tools, exact versions (Dependabot bumps these monthly).
+build==1.6.1
+pytest==9.2.0

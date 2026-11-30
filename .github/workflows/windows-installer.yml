@@ -27,21 +27,22 @@
 # artifact, not a test — the baked image is still only verified as far as a
 # container can verify it, and `wsl --import`ing it is a manual step in the
 # matrix like everything else that needs WSL.
+#
+# The weekly scheduled run is a full release rehearsal: bake, build and the
+# candidate gate, exactly as a tag runs them. Before it existed the bake only
+# ever ran on release day, and it failed on every tag from v1.0.0 to
+# v2.0.0-dev.1 without anyone seeing it coming.
 name: Windows installer
 
 on:
   push:
-    # windows-installer-support is the integration branch for this installer;
-    # it carries changes that no other job in the repo covers, and waiting for a
-    # PR to find out whether provisioning still works is too late. Drop it from
-    # this list once it merges — every other branch gets the same coverage from
-    # the pull_request trigger below.
-    branches: [main, dev, windows-installer-support]
+    branches: [main, dev]
     tags: ["v*"]
   pull_request:
   schedule:
-    # Weekly, for the rootfs pin: releases.ubuntu.com moves a point release to
-    # old-releases.ubuntu.com some time after the next one ships.
+    # Weekly on main: the rootfs pin (releases.ubuntu.com moves a point release
+    # to old-releases.ubuntu.com some time after the next one ships) and the
+    # full release rehearsal (bake + build + candidate gate).
     - cron: "0 7 * * 1"
   workflow_dispatch:
     inputs:
@@ -69,24 +70,32 @@ on:
 permissions:
   contents: read
 
+# A newer push supersedes the run in flight on a PR or on dev. main, tags and
+# manual candidates always finish.
 concurrency:
-  group: windows-installer-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: windows-installer-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/dev' }}
+
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  # Artifacts of the weekly rehearsal are proof, not deliverables: keep them
+  # briefly. A tag or a manual candidate keeps the usual retention.
+  REHEARSAL: ${{ github.event_name == 'schedule' }}
 
 jobs:
   candidate-inputs:
     name: Exact candidate inputs
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:
       wheel-sha256: ${{ steps.inputs.outputs.wheel-sha256 }}
       wheel-name: ${{ steps.inputs.outputs.wheel-name }}
       image-digest: ${{ steps.inputs.outputs.image-digest }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Build and lock the exact checkout payload
@@ -106,6 +115,14 @@ jobs:
           wheel_name=$(basename "$wheel")
           cp "$wheel" "$wheel_name"
 
+          # A release tag must name the version the app itself reports, or the
+          # release page says one version and Settings -> About another (the
+          # v2.0.0-dev.1 tag shipped an app that said 1.0.0). PEP 440
+          # normalisation, so v2.0.0-dev.1 matches 2.0.0.dev1.
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            python scripts/ci/release_version.py --tag "$GITHUB_REF_NAME" --wheel "$wheel_name"
+          fi
+
           token=$(curl -fsSL 'https://ghcr.io/token?scope=repository%3Alibrelane%2Flibrelane%3Apull' |
             python -c 'import json,sys; print(json.load(sys.stdin)["token"])')
           digest=$(curl -fsSI \
@@ -119,7 +136,7 @@ jobs:
             echo "wheel-sha256=$(sha256sum "$wheel_name" | cut -d' ' -f1)"
             echo "image-digest=$digest"
           } >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: lanex-candidate-inputs
           path: |
@@ -138,9 +155,11 @@ jobs:
   # option at all, which is exactly how the installer shipped before this job.
   bake-rootfs:
     name: Bake the appliance rootfs
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    if: >
+      startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+      || github.event_name == 'schedule'
     needs: candidate-inputs
     outputs:
       # Empty when the bake produced nothing usable — `build` reads these and
@@ -151,11 +170,11 @@ jobs:
       size-bytes: ${{ steps.bake.outputs.size-bytes }}
       inventory-sha256: ${{ steps.bake.outputs.inventory-sha256 }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: lanex-candidate-inputs
           path: .candidate-inputs
@@ -221,18 +240,18 @@ jobs:
             echo "- sha256: \`$sha\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: lanex-rootfs-amd64
           path: |
             lanex-rootfs-amd64.tar.gz
             baked-package-inventory.json
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ env.REHEARSAL == 'true' && 3 || 14 }}
 
   build:
     name: Build LanEx.exe + LanEx-Setup.exe
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 30
     outputs:
       signed: ${{ steps.signing-result.outputs.signed }}
@@ -251,28 +270,28 @@ jobs:
       # `if:` conditions directly, hence this job-level flag.
       SIGN: ${{ secrets.AZURE_TENANT_ID != '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # PR artifacts contain the fork head itself, never a synthetic merge
           # checkout or a silent fallback to the base branch.
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: lanex-candidate-inputs
           path: .candidate-inputs
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: needs.bake-rootfs.result == 'success'
         with:
           name: lanex-rootfs-amd64
           path: .baked-rootfs
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           # Matches the `go` directive in windows/launcher/go.mod. Pinned rather
           # than "stable" so a new Go release cannot change the produced binary
@@ -473,14 +492,29 @@ jobs:
 
       # 6.3+ for ArchitecturesAllowed=x64compatible. ISCC compiles the [Code]
       # section too, so this step is a real check of the Pascal, not just packaging.
+      # Located rather than assumed: a new Inno major installs to a new folder,
+      # and a hard-coded "Inno Setup 6" path would fail with "not recognized".
       - name: Install Inno Setup
-        run: choco install innosetup --no-progress -y
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          choco install innosetup --no-progress -y
+          $iscc = Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup *\ISCC.exe", "$env:ProgramFiles\Inno Setup *\ISCC.exe" -ErrorAction SilentlyContinue |
+            Sort-Object { $_.VersionInfo.FileVersionRaw } -Descending | Select-Object -First 1
+          if (-not $iscc) { throw 'Inno Setup installed, but no ISCC.exe was found under Program Files' }
+          $ver = $iscc.VersionInfo.ProductVersion
+          if ($ver -and $ver -notmatch '^6\.') {
+            # The compile below is the real test; this only says where to look first.
+            Write-Host "::warning::Inno Setup $ver installed; lanex.iss was written for 6.x. If the compile fails, start with Inno's changelog."
+          }
+          Write-Host "Inno Setup $ver at $($iscc.FullName)"
+          "LANEX_ISCC=$($iscc.FullName)" | Out-File -Append $env:GITHUB_ENV
 
       - name: Compile LanEx-Setup.exe
         working-directory: windows/installer
         shell: pwsh
         run: |
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          $iscc = $env:LANEX_ISCC
           $defines = @(
             "/DAppVersion=${{ env.LANEX_VERSION }}",
             "/DAppVersionNumeric=${{ env.LANEX_VERSION_NUM }}"
@@ -586,7 +620,7 @@ jobs:
           "WSL 2): the actual install, provisioning, and first launch. Those are" | Out-File -Append $env:GITHUB_STEP_SUMMARY
           "tested by hand against the matrix in ``windows/README.md``."           | Out-File -Append $env:GITHUB_STEP_SUMMARY
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: lanex-windows-build
           path: |
@@ -602,10 +636,10 @@ jobs:
 
   provision-lint:
     name: provision.sh (bash -n + shellcheck)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # provision.sh is the one component that runs unattended, as root, on a
       # stranger's machine. shellcheck at style level (not just error level)
@@ -630,14 +664,14 @@ jobs:
 
   provision-e2e:
     name: provision.sh end-to-end (container)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -718,7 +752,7 @@ jobs:
 
   rootfs-pin:
     name: Ubuntu rootfs pin still valid
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     # Not on ordinary pushes/PRs: upstream shipping a new point release is not a
     # reason to block somebody's unrelated pull request. It IS a reason to block
@@ -728,7 +762,7 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       startsWith(github.ref, 'refs/tags/v')
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Two independent failures, both of which break the installer for every
       # new user, silently, and neither of which any other job would notice:
@@ -787,11 +821,12 @@ jobs:
 
   candidate-gate:
     name: Gated downloadable candidate
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     needs: [candidate-inputs, bake-rootfs, build, provision-lint, provision-e2e, rootfs-pin]
     if: >
-      always() && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v'))
+      always() && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+      || startsWith(github.ref, 'refs/tags/v'))
       && needs.candidate-inputs.result == 'success'
       && needs.bake-rootfs.result == 'success'
       && needs.build.result == 'success'
@@ -801,14 +836,14 @@ jobs:
     outputs:
       setup-sha256: ${{ steps.verify.outputs.setup-sha256 }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: lanex-windows-build
           path: .windows-build
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: lanex-rootfs-amd64
           path: .rootfs
@@ -835,18 +870,18 @@ jobs:
             --source-sha "$GITHUB_SHA" \
             --output candidate/candidate-manifest.json \
             ${{ needs.build.outputs.signed == 'true' && '--signed' || '' }}
-          (cd candidate && sha256sum * > SHA256SUMS)
+          (cd candidate && sha256sum -- * > SHA256SUMS)
           echo "setup-sha256=$(sha256sum candidate/LanEx-Setup.exe | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: LanEx-Windows-candidate-${{ inputs.candidate_version || github.ref_name }}-${{ github.run_number }}
           path: candidate/
           if-no-files-found: error
-          retention-days: 30
+          retention-days: ${{ env.REHEARSAL == 'true' && 3 || 30 }}
 
   publish:
     name: Publish accepted Windows release
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     needs: candidate-gate
     if: github.event_name == 'workflow_dispatch' && inputs.publish_release
@@ -854,10 +889,10 @@ jobs:
       actions: read
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: LanEx-Windows-candidate-${{ inputs.candidate_version }}-${{ github.run_number }}
           path: candidate

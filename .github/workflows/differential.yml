@@ -3,29 +3,35 @@
 # feature — deleting those three paths removes it without touching ci.yml or
 # the main test suite (see scripts/ci/README.md).
 #
-# Heavier than ci.yml's jobs (multiple full RTL->GDS runs), so it runs on main
-# pushes, a nightly schedule, and manual dispatch — NOT on every PR; ci.yml
-# stays the fast PR gate. Same ground rules as ci.yml's rtl2gds job: never a
-# `container:` job with the nix-based LibreLane image; the image has no
-# pip/pytest; runners are ephemeral and no artifacts are uploaded.
+# Heavier than ci.yml's jobs (multiple full RTL->GDS runs), so it runs on
+# pushes to main and dev, on pull requests into main (the release line), a
+# nightly schedule, and manual dispatch; ci.yml stays the fast gate for every
+# PR. Same ground rules as ci.yml's rtl2gds job: never a `container:` job with
+# the nix-based LibreLane image; the image has no pip/pytest; no artifacts.
 name: Differential
 
 on:
   push:
-    branches: [main, windows-installer-support]
+    branches: [main, dev]
+  pull_request:
+    branches: [main]
   schedule:
-    - cron: "30 7 * * *" # nightly, offset from ci.yml's 06:00 cron
+    - cron: "30 7 * * *" # nightly on main, offset from ci.yml's 06:00 cron
   workflow_dispatch:
 
-# Queue rather than overlap/cancel: a proving run should finish.
+permissions:
+  contents: read
+
+# On main a proving run always finishes (the next one queues). Anywhere else a
+# newer push supersedes the run in flight.
 concurrency:
   group: differential-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
-  # Keep the image tag in sync with the librelane floor in pyproject.toml
-  # (dependencies: librelane>=3.0.4,<3.1) AND the pip pin below.
+  # Keep the image tag equal to the librelane pin in pyproject.toml.
   LANEX_CI_IMAGE: ghcr.io/librelane/librelane:3.0.4
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
 
 jobs:
   # Four RTL->GDS runs of the same design (native lanex-less CLI, lanex local,
@@ -33,20 +39,22 @@ jobs:
   # form of the manual CLI-vs-GUI identity audits.
   differential:
     name: Differential RTL->GDS (4 paths, SPM, sky130)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 150
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            windows/setup/constraints.txt
+      # The host-side librelane client is pinned to the image tag by
+      # pyproject.toml, so the --dockerized orchestration cannot skew from the
+      # in-container flow code; the rest is the tested set users get.
       - name: Install lanex + the image-matched librelane client
-        run: |
-          python -m pip install --upgrade pip
-          pip install .
-          # Host-side client pinned to the image tag so the --dockerized
-          # orchestration can't skew from the in-container flow code.
-          pip install 'librelane==3.0.4'
+        run: python -m pip install -c windows/setup/constraints.txt .
       - name: Run the four legs + gates
         run: python scripts/ci/differential_run.py
         env:
@@ -62,18 +70,19 @@ jobs:
   # three-state verdicts, concurrency, spaces guard, crash-restart.
   api-e2e:
     name: Live API e2e (server + container flow)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            windows/setup/constraints.txt
       - name: Install lanex + the image-matched librelane client
-        run: |
-          python -m pip install --upgrade pip
-          pip install .
-          pip install 'librelane==3.0.4'
+        run: python -m pip install -c windows/setup/constraints.txt .
       - name: Pull the flow image
         run: docker pull "$LANEX_CI_IMAGE"
       - name: Run the e2e cases

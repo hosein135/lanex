@@ -15,7 +15,7 @@ A cockpit &amp; IDE for the [**LibreLane**](https://github.com/librelane/librela
 [![Release](https://img.shields.io/github/v/release/lanex-eda/lanex?style=flat-square&color=2f6fe0&label=release)](https://github.com/lanex-eda/lanex/releases/latest)
 [![License](https://img.shields.io/badge/license-Apache%202.0-2f6fe0.svg?style=flat-square)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.10%2B-2f6fe0?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
-[![Tests](https://img.shields.io/badge/tests-1338%20passing-3fb950?style=flat-square)](#for-developers)
+[![CI](https://github.com/lanex-eda/lanex/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lanex-eda/lanex/actions/workflows/ci.yml)
 [![Built on LibreLane](https://img.shields.io/badge/built%20on-LibreLane-2f6fe0?style=flat-square)](https://github.com/librelane/librelane)
 
 <a href="#install"><b>Install</b></a> &nbsp;·&nbsp;
