@@ -265,8 +265,8 @@ EDA_TOOLS: List[Dict[str, Any]] = [
         "version_flag": ["--version"],
         "install": {
             "linux": "apt:gtkwave",
-            # Homebrew dropped GTKWave; LanEx builds the pinned upstream source.
-            "darwin": "LanEx builds it with Homebrew's GTK (one click)",
+            # Homebrew has no GTKWave (nor GTK for Intel Macs): a container.
+            "darwin": "Runs in a small container, Docker + XQuartz (one click)",
             "windows": "WSL2 recommended",
         },
         "what": "Waveform viewer for the RTL IDE's simulations — the 'Open in "
@@ -1115,8 +1115,10 @@ def _gtkwave_darwin_info(info: Dict[str, Any]) -> Dict[str, Any]:
         return {"installed": False, "path": "", "version": "", "error": st["message"]}
     if info.get("installed") and info.get("path") == st["path"] and not info.get("error"):
         return info
-    return {**info, "installed": True, "path": st["path"], "error": "",
-            "version": info.get("version", "") if info.get("path") == st["path"] else ""}
+    # The container GTKWave's version was read when it was set up: asking it
+    # again would start a container on every Tools refresh.
+    version = st.get("version") or (info.get("version", "") if info.get("path") == st["path"] else "")
+    return {**info, "installed": True, "path": st["path"], "error": "", "version": version}
 
 
 def _tool_row(t: Dict[str, Any]) -> Dict[str, Any]:

@@ -1,67 +1,92 @@
 # Copyright 2026 LanEx Contributors
 # Licensed under the Apache License, Version 2.0
-"""Which GTKWave is usable, and how LanEx gets one on macOS.
+"""Which GTKWave is usable, and how LanEx provides one on macOS.
 
-Homebrew no longer ships GTKWave in any form. The old CASK (``gtkwave.app``)
-was disabled and then deleted, and homebrew-core has no formula: its
-``tap_migrations.json`` still points ``gtkwave`` at homebrew/cask, so
-``brew install gtkwave`` answers "migrated to homebrew/cask" and
-``brew install --cask gtkwave`` answers "No Cask with this name exists". Any
-``brew`` command for GTKWave is a dead end.
+Homebrew offers no GTKWave a Mac can use any more:
 
-Upstream GTKWave (github.com/gtkwave/gtkwave) is active and its own CI builds
-and tests it on macOS with Homebrew's GTK libraries. So on a Mac LanEx builds
-it the same way, from one pinned upstream commit, into its own folder
-(``$LANEX_HOME/tools/gtkwave``). Nothing is linked into ``/usr/local/bin`` and
-the user's old ``gtkwave.app`` is never touched.
+* homebrew-core has no ``gtkwave`` formula (its ``tap_migrations.json`` still
+  points the name at homebrew/cask) and the cask itself was deleted, so
+  ``brew install gtkwave`` and ``brew install --cask gtkwave`` both fail;
+* building upstream GTKWave needs Homebrew's GTK 3/4, and since September 2026
+  Homebrew builds no bottles for Intel Macs, nor for Apple Silicon on macOS 14
+  and older. There ``brew install gtk4`` compiles GTK and its stack from
+  source: hours, and often a failure.
 
-The old cask also left a ``gtkwave`` launcher on PATH: a Perl script that needs
-``Switch.pm``, which modern macOS no longer ships, so it dies with a Perl
-``@INC`` error. A PATH lookup finds that launcher and calls GTKWave installed.
-Here only a working binary counts, in this order:
+So on a Mac GTKWave runs the way LanEx already runs KLayout, Magic and the
+OpenROAD GUI there: in a container, drawing into XQuartz. The image is small
+(Debian + GTKWave, built on the Mac from this file's recipe) and pinned twice:
+the base image by digest and every package by one dated Debian snapshot. It
+works the same on Intel and Apple Silicon and on every macOS Docker Desktop
+runs on. A launcher at ``$LANEX_HOME/tools/gtkwave/bin/gtkwave`` runs it, so the
+rest of LanEx (the RTL IDE's "Open in GTKWave", the Tools tab, the doctor)
+treats it as an ordinary GTKWave.
 
-* LanEx's own build (``$LANEX_HOME/tools/gtkwave/bin/gtkwave``);
-* a Homebrew ``opt/gtkwave`` binary, for a Mac that still has one from a tap;
+The old Homebrew cask also left a ``gtkwave`` launcher on PATH: a Perl script
+that needs ``Switch.pm``, which modern macOS no longer ships, so it dies with a
+Perl ``@INC`` error. A PATH lookup finds it and calls GTKWave installed. Here
+only a working GTKWave counts, in this order:
+
+* LanEx's container GTKWave, once it is set up;
+* a Homebrew ``opt/gtkwave`` binary, for a Mac that has one from a tap;
 * otherwise the PATH hit, unless it is the legacy Perl launcher.
 
-Off macOS this is the ordinary user-bin lookup.
+Off macOS this is the ordinary user-bin lookup (the distribution's package).
 """
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shlex
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-# The source LanEx builds. A commit, not a branch: git checks the content
-# against it, so this is a pinned, verified download. Bump it only to a commit
-# whose upstream CI run passed its "Build (macos-arm64)" job.
-GTKWAVE_REPO = "https://github.com/gtkwave/gtkwave.git"
-GTKWAVE_COMMIT = "e40ba7937336824f12f7db870ea36f6f090dd90d"  # 2026-11-03, CI run 41671161593 green
+# ---------------------------------------------------------------- the image --
+# The base, by its multi-arch index digest (linux/amd64 and linux/arm64), so
+# Intel and Apple Silicon Macs get the same Debian.
+BASE_IMAGE = ("docker.io/library/debian:trixie-slim"
+              "@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0")
+# Every package from one dated snapshot of the Debian archive (it covers every
+# architecture). apt checks each file against the archive's signed index. If
+# the snapshot service cannot be reached the build falls back to the live
+# archive and says so, as Windows Setup does with its Ubuntu snapshot.
+DEBIAN_SNAPSHOT = "20261201T000000Z"
 
-# What upstream's macOS CI installs before ``meson setup`` (plus ninja and
-# pkgconf, which that runner image already has).
-BREW_DEPS = (
-    "meson", "ninja", "pkgconf",
-    "gtk+3", "gtk4", "gtk-mac-integration", "json-glib",
-    "gobject-introspection", "shared-mime-info", "desktop-file-utils", "librsvg",
-)
+DOCKERFILE = f"""\
+# LanEx: GTKWave for macOS, run in a container that draws into XQuartz.
+FROM {BASE_IMAGE}
+RUN set -eu; \\
+    rm -f /etc/apt/sources.list.d/debian.sources; \\
+    echo "deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/{DEBIAN_SNAPSHOT} trixie main" \\
+        > /etc/apt/sources.list; \\
+    if ! apt-get -o Acquire::Retries=5 update; then \\
+        echo "LanEx: snapshot.debian.org did not answer; using the live Debian archive" \\
+             "(package versions may differ from the tested set {DEBIAN_SNAPSHOT})."; \\
+        echo "deb http://deb.debian.org/debian trixie main" > /etc/apt/sources.list; \\
+        apt-get -o Acquire::Retries=5 update; \\
+    fi; \\
+    DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 install -y \\
+        --no-install-recommends gtkwave fonts-dejavu-core; \\
+    apt-get clean; rm -rf /var/lib/apt/lists/*; \\
+    if ldd /usr/bin/gtkwave | grep 'not found'; then exit 1; fi
+"""
 
-# Build options: no introspection data, tests, Judy arrays or MIME database
-# update, none of which the viewer needs. Upstream's own .app build turns
-# introspection off the same way.
-MESON_OPTIONS = (
-    "--buildtype=release",
-    "-Dintrospection=false",
-    "-Dtests=false",
-    "-Djudy=disabled",
-    "-Dupdate_mime_database=false",
-)
+IMAGE_REPO = "lanex-gtkwave"
+# The tag follows the recipe: a LanEx with a new recipe builds a new image.
+IMAGE_TAG = f"{IMAGE_REPO}:{hashlib.sha256(DOCKERFILE.encode()).hexdigest()[:12]}"
 
-INSTALL_HINT = ("LanEx builds it for you: click Install on GTKWave in the Tools tab "
-                "(about 5 to 10 minutes the first time).")
+# ---------------------------------------------------------------- messages --
+INSTALL_HINT = ("On a Mac it runs in a small container (Docker and XQuartz), like "
+                "LanEx's other viewers: click Install on GTKWave in the Tools tab "
+                "(a minute or two; about 100 MB to download).")
+
+# What the installer runs in the new image before it counts: GTKWave's package
+# version, and every library the binary needs resolves. (`gtkwave --version`
+# proves nothing here: GTKWave starts GTK first, so with no display it prints
+# its usage and exits 0.)
+IMAGE_CHECK = ("dpkg-query -W -f='${Version}' gtkwave"
+               " && ! ldd /usr/bin/gtkwave | grep -q 'not found'")
 
 BROKEN_MESSAGE = (
     "The GTKWave on this Mac is the old GTKWave app, which no longer runs on "
@@ -73,35 +98,64 @@ NOT_INSTALLED_MESSAGE = "GTKWave is not installed. "
 
 _BREW_PREFIXES = ("/opt/homebrew", "/usr/local")
 
-# Exit codes of the build script, one per step, so a failure names the step.
-_STEP_EXIT = {
-    10: "Installing GTKWave's libraries with Homebrew failed",
-    11: "Downloading the GTKWave source from GitHub failed",
-    12: "The downloaded GTKWave source did not match the pinned commit, so it was not used",
-    13: "Configuring the GTKWave build failed",
-    14: "Compiling GTKWave failed",
-    15: "Installing the built GTKWave failed",
-    16: "The built GTKWave did not start",
-}
 
-
+# ----------------------------------------------------------------- places --
 def install_dir() -> Path:
-    """Where LanEx's own GTKWave build lives."""
+    """LanEx's GTKWave folder: the launcher, the build recipe, the marker."""
     from . import platform_env
 
     return platform_env.home() / "tools" / "gtkwave"
 
 
-def source_dir() -> Path:
-    from . import platform_env
-
-    return platform_env.home() / "tools" / "gtkwave-src"
-
-
-def built_binary() -> Path:
+def launcher() -> Path:
     return install_dir() / "bin" / "gtkwave"
 
 
+def _marker() -> Path:
+    """Holds the image tag and GTKWave's version line once the image works."""
+    return install_dir() / "image.txt"
+
+
+def _read_marker() -> Dict[str, str]:
+    try:
+        lines = _marker().read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return {}
+    return {"tag": lines[0].strip() if lines else "",
+            "version": lines[1].strip() if len(lines) > 1 else ""}
+
+
+def launcher_text(python: Optional[str] = None) -> str:
+    py = python or sys.executable or "python3"
+    return ("#!/bin/sh\n"
+            "# Made by LanEx: runs GTKWave in its container (Docker + XQuartz).\n"
+            f"exec {shlex.quote(py)} -m lanex.controller.gtkwave_mac --run \"$@\"\n")
+
+
+def write_launcher() -> Path:
+    """(Re)write the launcher for this LanEx's Python. Idempotent."""
+    path = launcher()
+    text = launcher_text()
+    try:
+        if path.read_text(encoding="utf-8") == text:
+            return path
+    except OSError:
+        pass
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.chmod(0o755)
+    tmp.replace(path)
+    return path
+
+
+def container_ready() -> bool:
+    """The image for this recipe was built and checked (no engine call: the
+    answer must not depend on Docker Desktop running right now)."""
+    return _read_marker().get("tag") == IMAGE_TAG
+
+
+# ------------------------------------------------------------ native ones --
 def _formula_candidates() -> List[str]:
     return [f"{p}/opt/gtkwave/bin/gtkwave" for p in _BREW_PREFIXES]
 
@@ -136,27 +190,33 @@ def _path_hit() -> Optional[str]:
 
 
 def resolve() -> Optional[str]:
-    """Path of a usable gtkwave binary, or None."""
+    """Path of a usable gtkwave command, or None."""
     if sys.platform != "darwin":
         return _path_hit()
-    for cand in [str(built_binary()), *_formula_candidates()]:
+    if container_ready():
+        try:
+            return str(write_launcher())
+        except OSError:
+            pass
+    for cand in _formula_candidates():
         if _executable(cand) and not is_legacy_launcher(cand):
             return cand
     hit = _path_hit()
-    if hit and not is_legacy_launcher(hit):
+    if hit and not is_legacy_launcher(hit) and Path(hit) != launcher():
         return hit
     return None
 
 
 def status() -> Dict[str, Any]:
-    """``{ready, path, legacy, message}``; *legacy* is the broken launcher's
-    path when one is shadowing PATH."""
+    """``{ready, path, legacy, message, container, version}``; *legacy* is the
+    broken launcher's path when one is shadowing PATH."""
     path = resolve()
     legacy = None
     if sys.platform == "darwin":
         hit = _path_hit()
         if hit and is_legacy_launcher(hit):
             legacy = hit
+    container = bool(path) and sys.platform == "darwin" and Path(path) == launcher()
     msg = ""
     if not path:
         if legacy:
@@ -165,90 +225,169 @@ def status() -> Dict[str, Any]:
             msg = NOT_INSTALLED_MESSAGE + INSTALL_HINT
         else:
             msg = NOT_INSTALLED_MESSAGE + "Install it from the Tools tab."
-    return {"ready": bool(path), "path": path, "legacy": legacy, "message": msg}
+    return {"ready": bool(path), "path": path, "legacy": legacy, "message": msg,
+            "container": container,
+            "version": _read_marker().get("version", "") if container else ""}
 
 
-def build_script(brew: str, prefix: Path, src: Path) -> str:
-    """The bash script that builds the pinned GTKWave into *prefix*.
-
-    Every step that can fail exits with its own code (see ``_STEP_EXIT``). The
-    source is fetched by commit and checked against it; a fetch is retried, and
-    a half-downloaded or wrong tree is never built. The previous build stays in
-    place until the new one has compiled."""
-    q = shlex.quote
-    deps = " ".join(q(d) for d in BREW_DEPS)
-    opts = " ".join(q(o) for o in MESON_OPTIONS)
-    new = prefix.parent / (prefix.name + ".new")
-    return "\n".join([
-        "set -u",
-        f'eval "$({q(brew)} shellenv)"',
-        # A Mac with no Command Line Tools has a git shim that pops a dialog.
-        'command -v git >/dev/null 2>&1 || exit 11',
-        'echo "Installing the libraries GTKWave needs with Homebrew (several minutes the first time)"',
-        f"{q(brew)} install {deps} || exit 10",
-        f"mkdir -p {q(str(src.parent))}",
-        f"if [ ! -d {q(str(src))}/.git ]; then rm -rf {q(str(src))}; git init -q {q(str(src))} || exit 11; fi",
-        f'echo "Downloading GTKWave {GTKWAVE_COMMIT[:12]} from GitHub"',
-        "ok=0",
-        "for i in 1 2 3; do",
-        f"  if git -C {q(str(src))} fetch --depth 1 {q(GTKWAVE_REPO)} {q(GTKWAVE_COMMIT)}; then ok=1; break; fi",
-        '  echo "Download failed, trying again ($i of 3)"; sleep $((i * 5))',
-        "done",
-        '[ "$ok" = 1 ] || exit 11',
-        f"git -C {q(str(src))} checkout -q --force --detach FETCH_HEAD || exit 11",
-        f'[ "$(git -C {q(str(src))} rev-parse HEAD)" = {q(GTKWAVE_COMMIT)} ] || exit 12',
-        f"git -C {q(str(src))} clean -q -fdx || exit 11",
-        f"cd {q(str(src))} || exit 11",
-        'echo "Building GTKWave"',
-        f"rm -rf {q(str(new))}",
-        # The prefix is final (it is baked into the binary's library path);
-        # the install goes through a staging copy so a failed build leaves the
-        # previous GTKWave working.
-        f"meson setup build --prefix={q(str(prefix))} {opts} || exit 13",
-        "meson compile -C build || exit 14",
-        f"DESTDIR={q(str(new))} meson install -C build || exit 15",
-        f"staged={q(str(new))}{q(str(prefix))}",
-        '[ -x "$staged/bin/gtkwave" ] || exit 15',
-        f"rm -rf {q(str(prefix))} && mkdir -p {q(str(prefix.parent))} "
-        f'&& mv "$staged" {q(str(prefix))} || exit 15',
-        f"rm -rf {q(str(new))}",
-        f"{q(str(prefix / 'bin' / 'gtkwave'))} --version || exit 16",
-        f"printf '%s\\n' {q(GTKWAVE_COMMIT)} > {q(str(prefix / 'lanex-commit.txt'))}",
-        f'echo "GTKWave installed to {prefix}"',
-    ])
-
-
-def failure_reason(rc: Optional[int], log_hint: str = "") -> str:
-    """One plain sentence for a failed build, with the next step."""
-    what = _STEP_EXIT.get(rc or 0, "Building GTKWave failed")
-    nxt = {
-        10: " Check the connection and that Homebrew works (brew doctor), then click Install again.",
-        11: " Check the connection and click Install again; a partial download is never used.",
-        12: " Click Install again; if it keeps happening, report it.",
-    }.get(rc or 0, " Click Install again; if it fails the same way, send the install log.")
-    return what + "." + nxt + (f" {log_hint}" if log_hint else "")
-
-
-def command_line_tools_present() -> bool:
-    """Apple's Command Line Tools (compiler and git) are installed."""
-    import subprocess
+# ------------------------------------------------------------- the engine --
+def _engine() -> Dict[str, Any]:
+    """``{ready, engine, env, sg_wrap}`` from the Tools tab's engine check."""
+    from . import tools as tools_mod
 
     try:
-        return subprocess.run(["xcode-select", "-p"], capture_output=True,
-                              timeout=10).returncode == 0
+        return tools_mod.resolve_engine() or {}
     except Exception:
-        return False
+        return {}
+
+
+def _engine_argv(res: Dict[str, Any], argv: List[str]) -> List[str]:
+    if res.get("sg_wrap"):
+        from . import tools as tools_mod
+
+        return tools_mod.sg_wrap_argv(argv)
+    return argv
+
+
+ENGINE_NEEDED = ("GTKWave runs in a container on a Mac, and Docker is not running. "
+                 "Start Docker Desktop (LanEx's Tools tab can start it), then try again.")
+
+
+def build_argv(engine: str, build_dir: Path) -> List[str]:
+    return [engine, "build", "--pull=false", "-t", IMAGE_TAG, str(build_dir)]
+
+
+def write_recipe() -> Path:
+    """The Dockerfile in its own folder (the build context is only that file)."""
+    d = install_dir() / "image"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "Dockerfile").write_text(DOCKERFILE, encoding="utf-8")
+    return d
+
+
+def save_marker(version: str) -> None:
+    _marker().parent.mkdir(parents=True, exist_ok=True)
+    _marker().write_text(f"{IMAGE_TAG}\n{version.strip()}\n", encoding="utf-8")
+
+
+def _mounts(args: List[str], cwd: str) -> List[str]:
+    """``-v d:d`` for the working folder and the folder of every file named on
+    the command line, at the same path, so the paths in the arguments (the
+    dump, the .gtkw save file) mean the same inside. Nested folders are covered
+    by their parent; nothing else of the Mac is visible to the container."""
+    dirs: List[Path] = []
+    for raw in [cwd, *[a for a in args if a and not a.startswith("-")]]:
+        try:
+            p = Path(raw).expanduser().resolve()
+        except Exception:
+            continue
+        if p.is_file():
+            p = p.parent
+        if p.is_dir() and str(p) != "/":
+            dirs.append(p)
+    keep: List[Path] = []
+    for d in sorted(set(dirs), key=lambda x: len(x.parts)):
+        if not any(d == k or k in d.parents for k in keep):
+            keep.append(d)
+    out: List[str] = []
+    for d in keep:
+        out += ["-v", f"{d}:{d}"]
+    return out
+
+
+def run_argv(engine: str, args: List[str], cwd: str) -> List[str]:
+    """``<engine> run … lanex-gtkwave:<tag> gtkwave <args>`` with the display,
+    the person's user and the folders the arguments name."""
+    from . import container_tools as ct
+
+    argv = [engine, "run", "--rm", "--init"]
+    argv += ct.user_flags(engine)
+    argv += ct._x11_flags(engine)
+    # GTK in a container has no accessibility bus; without this it warns once.
+    argv += ["-e", "HOME=/tmp", "-e", "NO_AT_BRIDGE=1"]
+    argv += _mounts(args, cwd)
+    try:
+        if Path(cwd).is_dir():
+            argv += ["-w", str(Path(cwd).resolve())]
+    except Exception:
+        pass
+    return argv + [IMAGE_TAG, "gtkwave", *args]
+
+
+def _only_version(args: List[str]) -> bool:
+    return bool(args) and all(a in ("--version", "-V", "--help", "-h") for a in args)
+
+
+def precheck(*, need_display: bool = True) -> Dict[str, Any]:
+    """What a launch needs: a running engine, the image, a display. Returns
+    ``{ok, engine, env, sg_wrap}`` or ``{ok: False, need, error, action?}`` in
+    the shape the UI already handles (Install / Restart XQuartz offers)."""
+    res = _engine()
+    if not res.get("ready"):
+        return {"ok": False, "need": "engine", "error": ENGINE_NEEDED}
+    engine = res.get("engine") or "docker"
+    from . import container_tools as ct
+
+    if not ct._image_present(engine, IMAGE_TAG, sg_wrap=bool(res.get("sg_wrap"))):
+        return {"ok": False, "need": "gtkwave",
+                "error": "GTKWave's container is not set up on this Mac. " + INSTALL_HINT}
+    if need_display:
+        if sys.platform == "darwin":
+            ready = ct.ensure_xquartz()
+            if not ready.get("ok"):
+                return ready
+        else:
+            disp = ct.display_available()
+            if not disp.get("ok"):
+                return {"ok": False, "need": "display", "error": disp.get("reason", "no display")}
+    return {"ok": True, "engine": engine, "env": res.get("env") or {},
+            "sg_wrap": bool(res.get("sg_wrap"))}
+
+
+def run(args: List[str]) -> int:
+    """The launcher's body: check, then run GTKWave in its container. Errors go
+    to stderr in plain words (the viewer log the page shows)."""
+    pre = precheck(need_display=not _only_version(args))
+    if not pre.get("ok"):
+        sys.stderr.write((pre.get("error") or "GTKWave could not start.") + "\n")
+        return 1
+    import subprocess
+
+    env = os.environ.copy()
+    env.update(pre.get("env") or {})
+    if sys.platform == "darwin":
+        from . import container_tools as ct
+
+        ct._darwin_allow_x11_clients(env)
+    argv = _engine_argv(pre, run_argv(pre["engine"], args, os.getcwd()))
+    try:
+        return subprocess.call(argv, env=env)
+    except OSError as ex:
+        sys.stderr.write(f"Could not run {argv[0]}: {ex}\n")
+        return 1
 
 
 def remove_build() -> List[str]:
-    """Delete LanEx's own GTKWave build and source (never Homebrew's libraries,
-    which other programs may use, and never the user's old app). Returns the
-    paths removed."""
+    """Delete LanEx's own GTKWave folder (and the source tree a development
+    build of LanEx may have left). Never the user's old app. Returns the paths
+    removed."""
     import shutil
 
     removed = []
-    for d in (install_dir(), source_dir(), install_dir().parent / "gtkwave.new"):
+    for d in (install_dir(), install_dir().parent / "gtkwave-src",
+              install_dir().parent / "gtkwave.new"):
         if d.exists():
             shutil.rmtree(d, ignore_errors=True)
             removed.append(str(d))
     return removed
+
+
+def _main(argv: List[str]) -> int:
+    if argv[:1] == ["--run"]:
+        return run(argv[1:])
+    sys.stderr.write("usage: python -m lanex.controller.gtkwave_mac --run [gtkwave args]\n")
+    return 2
+
+
+if __name__ == "__main__":  # the launcher
+    raise SystemExit(_main(sys.argv[1:]))

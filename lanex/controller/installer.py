@@ -2269,45 +2269,113 @@ def _install_docker_dmg_darwin(key: str = "docker") -> Dict[str, Any]:
 
 
 def _install_gtkwave_macos(key: str) -> Dict[str, Any]:
-    """GTKWave on macOS: built from its pinned upstream commit into LanEx's own
-    folder, with Homebrew's GTK libraries (Homebrew itself no longer ships
-    GTKWave; see gtkwave_mac). A legacy cask launcher on PATH is left alone."""
+    """GTKWave on macOS: a small pinned container (Debian + GTKWave) that draws
+    into XQuartz, like LanEx's other viewers on a Mac. Homebrew has no GTKWave,
+    and no prebuilt GTK for Intel Macs or older macOS (see gtkwave_mac). The
+    image is built from gtkwave_mac's recipe, retried on a dropped connection,
+    and counts only once GTKWave starts in it. A legacy cask launcher on PATH
+    is left alone."""
     from . import gtkwave_mac
+
+    label = f"gtkwave container ({gtkwave_mac.IMAGE_TAG})"
 
     def fail(reason: str, **extra: Any) -> Dict[str, Any]:
         _emit("installer_error", {"key": key, "message": reason})
+        # One done event for the whole job (the build is retried quietly).
+        _emit("installer_done", {"key": key, "rc": extra.get("rc") or 1, "label": label})
         return {"ok": False, "reason": reason, "guidance": reason, **extra}
 
-    brew = _brew_path()
-    if not brew:
-        return fail("GTKWave is built with Homebrew's GTK libraries, and Homebrew is not "
-                    "installed. Install it from https://brew.sh, then click Install again.",
-                    url="https://brew.sh", url_label="Open brew.sh")
-    if not gtkwave_mac.command_line_tools_present():
-        return fail("Building GTKWave needs Apple's Command Line Tools. Run "
-                    "`xcode-select --install` in Terminal, finish its dialog, then click "
-                    "Install again.")
-    before = gtkwave_mac.status()
-    if before.get("legacy"):
-        _emit("installer_info", {"key": key, "message":
-              "the GTKWave on PATH is the old GTKWave app, which no longer runs on this "
-              "macOS; building the current GTKWave for LanEx (the old app is kept)"})
-    prefix = gtkwave_mac.install_dir()
-    script = gtkwave_mac.build_script(brew, prefix, gtkwave_mac.source_dir())
-    res = _run_argv(["/bin/bash", "-c", script],
-                    label=f"gtkwave (build {gtkwave_mac.GTKWAVE_COMMIT[:12]})", key=key)
+    res = gtkwave_mac._engine()
+    if not res.get("ready") and _docker_app_path():
+        # Docker Desktop is installed but not running: start it, the same step
+        # the Tools tab's engine card runs (it says what to accept, if asked).
+        start_engine("docker", key=key)
+        res = gtkwave_mac._engine()
     if _is_cancelled(key):
         return _cancelled_result(key)
+    if not res.get("ready"):
+        return fail(gtkwave_mac.ENGINE_NEEDED, need="engine")
+    engine = res.get("engine") or "docker"
+    env = res.get("env") or {}
+    if gtkwave_mac.status().get("legacy"):
+        _emit("installer_info", {"key": key, "message":
+              "the GTKWave on PATH is the old GTKWave app, which no longer runs on this "
+              "macOS; setting up the current GTKWave for LanEx (the old app is kept)"})
+    _emit("installer_info", {"key": key, "message":
+          "GTKWave runs in a small container on a Mac (Docker and XQuartz), like the "
+          "other viewers. Setting it up downloads about 100 MB once (300 MB on disk)."})
+    build = gtkwave_mac._engine_argv(res, gtkwave_mac.build_argv(engine, gtkwave_mac.write_recipe()))
+    built = {}
+    for attempt in range(1, 4):
+        built = _run_argv(build, label=label, key=key, env_extra=env, emit_done=False)
+        if _is_cancelled(key):
+            return _cancelled_result(key)
+        if built.get("rc") == 0:
+            break
+        if attempt < 3:
+            _emit("installer_info", {"key": key, "message":
+                  f"setting up GTKWave's container failed; trying again ({attempt + 1} of 3)"})
+            time.sleep(5 * attempt)
+    if built.get("rc") != 0:
+        return fail("Setting up GTKWave's container failed: its Debian packages could not "
+                    "be downloaded, or Docker stopped. Check the connection and that Docker "
+                    "Desktop is running, then click Install again.", rc=built.get("rc"))
+    # It counts only once GTKWave and every library it needs are in it.
+    try:
+        probe = subprocess.run(
+            gtkwave_mac._engine_argv(res, [engine, "run", "--rm", gtkwave_mac.IMAGE_TAG,
+                                           "sh", "-c", gtkwave_mac.IMAGE_CHECK]),
+            capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL,
+            env={**os.environ, **env})
+        out = (probe.stdout or "") + (probe.stderr or "")
+        rc = probe.returncode
+    except Exception as ex:  # noqa: BLE001
+        out, rc = str(ex), 1
+    pkg = (out or "").strip().splitlines()[0].strip() if (out or "").strip() else ""
+    if rc != 0 or not pkg:
+        return fail("GTKWave's container was set up, but GTKWave in it is incomplete. Click "
+                    "Install again; if it fails the same way, send the install log.", rc=rc or 1)
+    version = f"GTKWave {pkg}"
+    gtkwave_mac.save_marker(version)
+    gtkwave_mac.write_launcher()
+    _remove_old_gtkwave_images(engine, res, keep=gtkwave_mac.IMAGE_TAG)
     st = gtkwave_mac.status()
-    if res.get("rc") == 0 and st.get("ready"):
-        msg = f"GTKWave installed to {prefix}."
-        if st.get("legacy"):
-            msg += (f" Typing gtkwave in your own Terminal still finds the old app at "
-                    f"{st['legacy']}; LanEx uses the new one.")
-        _emit("installer_info", {"key": key, "message": msg})
-        return {"ok": True, "method": "source", "label": "gtkwave (pinned upstream build)",
-                "path": st["path"]}
-    return fail(gtkwave_mac.failure_reason(res.get("rc")), rc=res.get("rc"))
+    msg = f"GTKWave is set up ({version}). It opens in XQuartz, like the other viewers."
+    if st.get("legacy"):
+        msg += (f" Typing gtkwave in your own Terminal still finds the old app at "
+                f"{st['legacy']}; LanEx uses the new one.")
+    _emit("installer_info", {"key": key, "message": msg})
+    _emit("installer_done", {"key": key, "rc": 0, "label": label})
+    return {"ok": True, "method": "container", "label": "gtkwave (container)",
+            "path": st.get("path"), "version": version}
+
+
+def _remove_old_gtkwave_images(engine: str, res: Dict[str, Any], *, keep: Optional[str]) -> List[str]:
+    """Remove LanEx's GTKWave images other than *keep* (an older recipe's).
+    Best effort; only the lanex-gtkwave repository, which only LanEx makes."""
+    from . import gtkwave_mac
+
+    removed: List[str] = []
+    try:
+        ls = subprocess.run(
+            gtkwave_mac._engine_argv(res, [engine, "images", gtkwave_mac.IMAGE_REPO,
+                                           "--format", "{{.Repository}}:{{.Tag}}"]),
+            capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+        tags = [t.strip() for t in (ls.stdout or "").splitlines()
+                if t.strip().startswith(gtkwave_mac.IMAGE_REPO + ":")]
+    except Exception:
+        return removed
+    for tag in tags:
+        if tag == keep:
+            continue
+        try:
+            rm = subprocess.run(gtkwave_mac._engine_argv(res, [engine, "rmi", tag]),
+                                capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
+            if rm.returncode == 0:
+                removed.append(tag)
+        except Exception:
+            continue
+    return removed
 
 
 def _install_xquartz_macos(key: str) -> Dict[str, Any]:
@@ -3406,13 +3474,19 @@ def _uninstall_engine_macos(key: str) -> Dict[str, Any]:
 
 
 def _uninstall_gtkwave_macos() -> Dict[str, Any]:
-    """Remove LanEx's own GTKWave build. Homebrew's GTK libraries stay (other
-    programs may use them) and so does an old gtkwave.app. Idempotent."""
+    """Remove LanEx's GTKWave: its container images and its folder. An old
+    gtkwave.app is never touched. Idempotent."""
     from . import gtkwave_mac
 
-    removed = gtkwave_mac.remove_build()
-    out: Dict[str, Any] = {"ok": True, "method": "rm", "key": "gtkwave", "removed": removed}
-    if not removed:
+    out: Dict[str, Any] = {"ok": True, "method": "rm", "key": "gtkwave", "removed": []}
+    res = gtkwave_mac._engine()
+    if res.get("ready"):
+        out["removed"] += _remove_old_gtkwave_images(res.get("engine") or "docker", res, keep=None)
+    elif gtkwave_mac.container_ready():
+        out["note"] = (f"Docker is not running, so GTKWave's container image stays for now. "
+                       f"Remove it later with:  docker rmi {gtkwave_mac.IMAGE_TAG}")
+    out["removed"] += gtkwave_mac.remove_build()
+    if not out["removed"]:
         out["already_absent"] = True
     return out
 

@@ -229,6 +229,10 @@ def _gtkwave_darwin_probe() -> Dict[str, Any]:
     st = gtkwave_mac.status()
     if not st["ready"]:
         return {"ready": False, "missing": [st["message"]], "legacy": st.get("legacy")}
+    if st.get("container"):
+        # Checked when it was set up (GTKWave started in it); running it again
+        # here would need Docker Desktop up at this very moment.
+        return {"ready": True, "path": st["path"], "detail": st.get("version") or "container"}
     result = _command_probe([st["path"], "--version"])
     result["path"] = st["path"]
     if not result.get("ready"):

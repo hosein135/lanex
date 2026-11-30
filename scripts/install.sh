@@ -331,9 +331,12 @@ brew_stage() {
         fi
         command -v pipx >/dev/null 2>&1 || brew install pipx || warn "brew pipx failed — will fall back to pip/venv."
         # GTKWave: Homebrew ships it in no form any more (no formula; the old
-        # cask was deleted), so no brew command here. When GTKWave is chosen,
-        # the finalizer runs LanEx's own installer, which builds the pinned
-        # upstream source with Homebrew's GTK (lanex/controller/gtkwave_mac.py).
+        # cask was deleted, and Intel Macs get no GTK bottles), so no brew
+        # command here. On a Mac GTKWave runs in a small container, set up by
+        # LanEx's own installer (lanex/controller/gtkwave_mac.py): by the
+        # finalizer when it is chosen, else from the Tools tab.
+        has_word "$CH_NATIVE" gtkwave \
+            || note "GTKWave is not set up now; add it any time in LanEx's Tools tab (on a Mac it runs in a small container)."
     fi
 }
 
@@ -829,8 +832,8 @@ est_compute() {
         case "$w" in
             verilator) dl=$((dl+25)); disk=$((disk+120)) ;;
             iverilog)  dl=$((dl+4));  disk=$((disk+12)) ;;
-            # macOS builds GTKWave: Homebrew's GTK 3/4, meson and their libraries.
-            gtkwave)   if [ "$OS" = macos ]; then dl=$((dl+250)); disk=$((disk+900))
+            # macOS runs GTKWave in a container (Debian + GTKWave, measured 272 MB).
+            gtkwave)   if [ "$OS" = macos ]; then dl=$((dl+100)); disk=$((disk+300))
                        else dl=$((dl+6)); disk=$((disk+25)); fi ;;
             graphviz)  dl=$((dl+8));  disk=$((disk+35)) ;;
         esac
@@ -1884,8 +1887,8 @@ custom_build() {
     c_add g "" "Tools ${G_DOT} flow and visualization" "" ""
     c_add c image "Chip design toolchain (matched LibreLane image)" "1.5 GB" "Yosys, OpenROAD, Magic, KLayout, Netgen and the rest of LibreLane, in the exact image this LanEx is tested with (pinned by digest)."
     c_add c verilator "Verilator" "25 MB" "Fast Verilog simulation and linting."
-    if [ "$OS" = macos ]; then  # GTKWave is built on a Mac: Homebrew's GTK plus a compile
-        c_add c iverilog "Icarus Verilog & GTKWave" "900 MB" "Event-driven simulation and the waveform viewer. On a Mac LanEx builds GTKWave (about 10 minutes)."
+    if [ "$OS" = macos ]; then  # a Mac runs GTKWave in a small container
+        c_add c iverilog "Icarus Verilog & GTKWave" "110 MB" "Event-driven simulation and the waveform viewer. On a Mac GTKWave runs in a small container, like the other viewers."
     else
         c_add c iverilog "Icarus Verilog & GTKWave" "10 MB" "Event-driven simulation and the waveform viewer."
     fi

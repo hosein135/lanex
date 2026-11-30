@@ -726,8 +726,7 @@ docker rmi $(docker images -q ghcr.io/librelane/librelane)     # or: podman rmi 
 # EDA tools installed from the Tools tab (only the ones you added)
 brew uninstall --cask docker-desktop klayout      # macOS
 brew uninstall podman yosys verilator icarus-verilog graphviz
-# (GTKWave on macOS is LanEx's own build in ~/.lanex/tools/gtkwave; the GTK
-#  libraries it used stay in Homebrew: brew uninstall gtk4 gtk+3 … if unused)
+# (GTKWave on macOS is a container image: docker rmi $(docker images -q lanex-gtkwave))
 sudo apt remove yosys iverilog verilator graphviz gtkwave klayout   # Debian/Ubuntu
 
 # PDKs (downloaded by ciel — SHARED with a native LibreLane install; only
@@ -979,13 +978,16 @@ Per platform:
   (or `dnf` / `pacman -S` / `zypper install gtkwave`), or one click in the
   Tools tab. The one-line installer already sets it up.
 * **macOS**: Homebrew no longer has GTKWave at all (no formula, and the old
-  cask is gone), so `brew install gtkwave` fails. Click **Install** on GTKWave
-  in the Tools tab (or the GTKWave button in the RTL IDE): LanEx builds the
-  current upstream GTKWave from a pinned commit with Homebrew's GTK libraries,
-  into `~/.lanex/tools/gtkwave`. It needs Homebrew and Apple's Command Line
-  Tools, and takes about 5 to 10 minutes the first time. The old GTKWave
-  **app** (`gtkwave.app`) does not run on modern macOS; LanEx ignores it and
-  leaves it where it is.
+  cask is gone), and since September 2026 it ships no prebuilt GTK for Intel
+  Macs, so `brew install gtkwave` fails and a source build takes hours. On a
+  Mac GTKWave runs the way KLayout, Magic and the OpenROAD GUI do: in a small
+  container that draws into XQuartz. Click **Install** on GTKWave in the Tools
+  tab (or the GTKWave button in the RTL IDE): LanEx builds the image (Debian +
+  GTKWave 3.3.121, pinned by digest and a dated Debian snapshot) in a minute
+  or two, about 100 MB to download and 300 MB on disk. It needs Docker Desktop
+  running and XQuartz, which LanEx starts when you open a waveform. The old
+  GTKWave **app** (`gtkwave.app`) does not run on modern macOS; LanEx ignores
+  it and leaves it where it is.
 * **WSL**: the window opens through WSLg, like the other desktop viewers.
   A Windows-side `gtkwave.exe` on the interop PATH is ignored on purpose
   (it can't be launched reliably from the Linux side) — install the Linux one.

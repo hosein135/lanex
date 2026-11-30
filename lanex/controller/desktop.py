@@ -337,6 +337,16 @@ def open_in_tool(tool: str, file_path: str | Path, *,
                 "error": f"{spec['label']} ({bin_name}) isn't installed on this machine. "
                          f"Install it from the Tools tab, then retry. This only works when the "
                          f"GUI runs on your own computer."}
+    # A Mac's GTKWave runs in a container that draws into XQuartz: check the
+    # engine, the image and XQuartz here, so the page gets the same offers
+    # (Install, Restart XQuartz) as the other container viewers, not a window
+    # that never appears.
+    if tool == "gtkwave" and sys.platform == "darwin":
+        from . import gtkwave_mac
+        if Path(binary) == gtkwave_mac.launcher():
+            pre = gtkwave_mac.precheck()
+            if not pre.get("ok"):
+                return {k: v for k, v in pre.items() if k not in ("env", "engine", "sg_wrap")}
     # A desktop tool needs a graphical session; on a headless box (SSH / server,
     # no $DISPLAY) it would flash-and-exit with no window and no error. Tell the
     # user honestly instead of pretending we launched something.

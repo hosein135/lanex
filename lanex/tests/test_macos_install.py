@@ -483,6 +483,8 @@ def test_install_script_sets_up_xquartz_with_a_container_engine():
 
 
 # ----------------------------------------------------------------- GTKWave ----
+# On a Mac GTKWave runs in a small pinned container drawing into XQuartz
+# (Homebrew has no GTKWave, and no GTK bottles for Intel Macs or macOS 14-).
 
 def _perl_launcher(path: Path) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -498,6 +500,54 @@ def _native_bin(path: Path) -> Path:
     return path
 
 
+def _gtkwave_home(monkeypatch, tmp_path):
+    """LANEX_HOME in tmp, so LanEx's GTKWave folder lives under it."""
+    home = tmp_path / "lanex-home"
+    monkeypatch.setenv("LANEX_HOME", str(home))
+    return home
+
+
+class _Engine:
+    """A fake Docker: which images exist, and every command LanEx runs."""
+
+    def __init__(self, monkeypatch, *, ready=True, images=(), build_rcs=(0,), check=(0, "3.3.121-1")):
+        from lanex.controller import gtkwave_mac
+
+        self.ready, self.images = ready, set(images)
+        self.build_rcs, self.check = list(build_rcs), check
+        self.runs, self.subs = [], []
+        monkeypatch.setattr(gtkwave_mac, "_engine",
+                            lambda: {"ready": self.ready, "engine": "docker" if self.ready else None,
+                                     "env": {}, "sg_wrap": False})
+        monkeypatch.setattr(container_tools, "_image_present",
+                            lambda engine, image, sg_wrap=False: image in self.images)
+        monkeypatch.setattr(installer, "_run_argv", self.run_argv)
+        monkeypatch.setattr(installer.subprocess, "run", self.sub)
+        monkeypatch.setattr(installer, "_is_cancelled", lambda key: False)
+        monkeypatch.setattr(installer.time, "sleep", lambda s: None)
+
+    def run_argv(self, argv, **kw):
+        self.runs.append(list(argv))
+        rc = self.build_rcs.pop(0) if self.build_rcs else 0
+        if rc == 0 and argv[1] == "build":
+            self.images.add(argv[argv.index("-t") + 1])
+        return {"rc": rc}
+
+    def sub(self, argv, **kw):
+        self.subs.append(list(argv))
+
+        class R:
+            returncode, stdout, stderr = 0, "", ""
+        r = R()
+        if argv[1:3] == ["run", "--rm"]:
+            r.returncode, r.stdout = self.check
+        elif argv[1] == "images":
+            r.stdout = "\n".join(sorted(self.images))
+        elif argv[1] == "rmi":
+            self.images.discard(argv[2])
+        return r
+
+
 def test_gtkwave_legacy_launcher_is_recognised(tmp_path):
     from lanex.controller import gtkwave_mac
 
@@ -506,42 +556,71 @@ def test_gtkwave_legacy_launcher_is_recognised(tmp_path):
     assert not gtkwave_mac.is_legacy_launcher(None)
 
 
-def _gtkwave_home(monkeypatch, tmp_path):
-    """LANEX_HOME in tmp, so LanEx's own GTKWave build lives under it."""
-    home = tmp_path / "lanex-home"
-    monkeypatch.setenv("LANEX_HOME", str(home))
-    return home
+def test_gtkwave_recipe_is_pinned_and_checked():
+    from lanex.controller import gtkwave_mac as g
+
+    # Base by multi-arch digest, packages from one dated Debian snapshot.
+    assert "@sha256:" in g.BASE_IMAGE and len(g.BASE_IMAGE.split("@sha256:")[1]) == 64
+    assert g.DOCKERFILE.splitlines()[1] == f"FROM {g.BASE_IMAGE}"
+    assert f"snapshot.debian.org/archive/debian/{g.DEBIAN_SNAPSHOT} trixie main" in g.DOCKERFILE
+    assert "Acquire::Retries=5" in g.DOCKERFILE
+    # The live-archive fallback says so, as Windows Setup does.
+    assert "using the live Debian archive" in g.DOCKERFILE
+    # The image counts only with every library GTKWave needs.
+    assert "ldd /usr/bin/gtkwave | grep 'not found'" in g.DOCKERFILE
+    assert "ldd /usr/bin/gtkwave" in g.IMAGE_CHECK and "dpkg-query" in g.IMAGE_CHECK
+    # The tag follows the recipe, so a new recipe builds a new image.
+    import hashlib
+    assert g.IMAGE_TAG == "lanex-gtkwave:" + hashlib.sha256(g.DOCKERFILE.encode()).hexdigest()[:12]
+    assert "brew" not in g.DOCKERFILE
 
 
-def test_gtkwave_resolve_prefers_lanex_build_and_rejects_legacy(monkeypatch, tmp_path):
+def test_gtkwave_resolve_prefers_container_and_rejects_legacy(monkeypatch, tmp_path):
     from lanex.controller import desktop, gtkwave_mac
 
     monkeypatch.setattr(sys, "platform", "darwin")
     home = _gtkwave_home(monkeypatch, tmp_path)
     legacy = _perl_launcher(tmp_path / "usr" / "local" / "bin" / "gtkwave")
-    formula = tmp_path / "opt" / "gtkwave"
+    tap = tmp_path / "opt" / "gtkwave"
     monkeypatch.setattr(gtkwave_mac, "_path_hit", lambda: str(legacy))
-    monkeypatch.setattr(gtkwave_mac, "_formula_candidates", lambda: [str(formula)])
+    monkeypatch.setattr(gtkwave_mac, "_formula_candidates", lambda: [str(tap)])
     monkeypatch.setattr(gtkwave_mac, "_executable", lambda p: Path(p).is_file())
     st = gtkwave_mac.status()
     assert st["ready"] is False and st["legacy"] == str(legacy)
-    # No dead brew command: Homebrew has no GTKWave any more.
     assert "brew install gtkwave" not in st["message"] and "@INC" not in st["message"]
-    assert "Tools tab" in st["message"]
+    assert "Tools tab" in st["message"] and "container" in st["message"]
     assert installer._verify_install("gtkwave") is False
     # A tap's opt/gtkwave binary counts...
-    _native_bin(formula)
-    assert gtkwave_mac.resolve() == str(formula)
-    # ...but LanEx's own build wins.
-    built = _native_bin(home / "tools" / "gtkwave" / "bin" / "gtkwave")
-    assert gtkwave_mac.built_binary() == built
-    assert gtkwave_mac.resolve() == str(built)
-    # The shared check drives the installer's verify and the launch path.
+    _native_bin(tap)
+    assert gtkwave_mac.resolve() == str(tap)
+    # ...but LanEx's container GTKWave, once set up, wins.
+    gtkwave_mac.save_marker("GTKWave 3.3.121-1")
+    launcher = home / "tools" / "gtkwave" / "bin" / "gtkwave"
+    assert gtkwave_mac.resolve() == str(launcher) and launcher.is_file()
+    st = gtkwave_mac.status()
+    assert st["container"] is True and st["version"] == "GTKWave 3.3.121-1"
     assert installer._verify_install("gtkwave") is True
-    assert desktop._resolve_bin(desktop._TOOLS["gtkwave"]) == str(built)
+    assert desktop._resolve_bin(desktop._TOOLS["gtkwave"]) == str(launcher)
+    # An image from an older recipe does not count.
+    (home / "tools" / "gtkwave" / "image.txt").write_text("lanex-gtkwave:old\nx\n", encoding="utf-8")
+    assert gtkwave_mac.resolve() == str(tap)
 
 
-def test_gtkwave_not_installed_message_on_mac_names_the_build(monkeypatch, tmp_path):
+def test_gtkwave_launcher_runs_this_lanex_python(monkeypatch, tmp_path):
+    from lanex.controller import gtkwave_mac
+
+    _gtkwave_home(monkeypatch, tmp_path)
+    monkeypatch.setattr(sys, "executable", "/Users/x/.local/pipx/venvs/lanex/bin/python")
+    path = gtkwave_mac.write_launcher()
+    text = path.read_text(encoding="utf-8")
+    assert text.startswith("#!/bin/sh\n")
+    assert "exec /Users/x/.local/pipx/venvs/lanex/bin/python -m lanex.controller.gtkwave_mac --run \"$@\"" in text
+    # A reinstalled LanEx (another venv) gets a launcher for its own Python.
+    monkeypatch.setattr(sys, "executable", "/opt/other/bin/python")
+    assert "/opt/other/bin/python" in gtkwave_mac.write_launcher().read_text(encoding="utf-8")
+
+
+def test_gtkwave_not_installed_message_on_mac(monkeypatch, tmp_path):
     from lanex.controller import gtkwave_mac
 
     monkeypatch.setattr(sys, "platform", "darwin")
@@ -551,7 +630,7 @@ def test_gtkwave_not_installed_message_on_mac_names_the_build(monkeypatch, tmp_p
     st = gtkwave_mac.status()
     assert st["ready"] is False and st["legacy"] is None
     assert "brew" not in st["message"].lower()
-    assert "Tools tab" in st["message"] and "builds" in st["message"]
+    assert "Tools tab" in st["message"] and "container" in st["message"]
 
 
 def test_gtkwave_resolve_off_macos_is_the_plain_lookup(monkeypatch):
@@ -562,59 +641,64 @@ def test_gtkwave_resolve_off_macos_is_the_plain_lookup(monkeypatch):
     assert gtkwave_mac.resolve() == "/usr/bin/gtkwave"
 
 
-def test_gtkwave_build_script_is_pinned_verified_and_staged(tmp_path):
-    from lanex.controller import gtkwave_mac
-
-    prefix = tmp_path / "home" / "tools" / "gtkwave"
-    src = tmp_path / "home" / "tools" / "gtkwave-src"
-    script = gtkwave_mac.build_script("/usr/local/bin/brew", prefix, src)
-    commit = gtkwave_mac.GTKWAVE_COMMIT
-    assert len(commit) == 40 and all(c in "0123456789abcdef" for c in commit)
-    # Fetched by commit, retried, and checked against the pin before any build.
-    assert f"fetch --depth 1 {gtkwave_mac.GTKWAVE_REPO} {commit}" in script
-    assert "for i in 1 2 3" in script
-    assert f'rev-parse HEAD)" = {commit} ] || exit 12' in script
-    # Homebrew provides libraries only; GTKWave itself never comes from brew.
-    assert "install gtkwave" not in script and "--cask" not in script
-    for dep in ("gtk+3", "gtk4", "gtk-mac-integration", "json-glib", "meson"):
-        assert dep in script
-    # The build goes to a staging copy; the old prefix is replaced only after
-    # it compiled and installed, then the new binary must start.
-    assert "DESTDIR=" in script
-    assert script.index("meson compile") < script.index("&& mv ")
-    assert "--version || exit 16" in script
-    # Never writes outside LanEx's own folder.
-    assert "/usr/local/bin/gtkwave" not in script and "brew link" not in script
-    assert "sudo" not in script
-
-
-def test_gtkwave_failure_reasons_are_plain_and_name_the_step():
-    from lanex.controller import gtkwave_mac
-
-    assert "Downloading the GTKWave source" in gtkwave_mac.failure_reason(11)
-    assert "partial download is never used" in gtkwave_mac.failure_reason(11)
-    assert "did not match the pinned commit" in gtkwave_mac.failure_reason(12)
-    assert "Compiling GTKWave failed" in gtkwave_mac.failure_reason(14)
-    assert gtkwave_mac.failure_reason(1).startswith("Building GTKWave failed.")
-
-
-def test_gtkwave_macos_install_without_brew_or_clt_says_what_to_do(monkeypatch, tmp_path):
+def test_gtkwave_run_argv_mounts_only_the_named_folders(monkeypatch, tmp_path):
     from lanex.controller import gtkwave_mac
 
     monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(container_tools, "user_flags", lambda engine: [])
+    proj = tmp_path / "proj"
+    (proj / "sim").mkdir(parents=True)
+    dump = proj / "sim" / "dump.vcd"
+    dump.write_text("$enddefinitions $end\n")
+    save = proj / "sim" / "dump.gtkw"
+    save.write_text("")
+    argv = gtkwave_mac.run_argv("docker", ["-a", str(save), str(dump)], str(proj))
+    assert argv[:4] == ["docker", "run", "--rm", "--init"]
+    assert "DISPLAY=host.docker.internal:0" in argv
+    tag = argv.index(gtkwave_mac.IMAGE_TAG)
+    assert argv[tag + 1:] == ["gtkwave", "-a", str(save), str(dump)]
+    mounts = [argv[i + 1] for i, a in enumerate(argv[:tag]) if a == "-v"]
+    # The project folder covers sim/, so only it is mounted, at the same path.
+    p = str(proj.resolve())
+    assert mounts == [f"{p}:{p}"]
+    assert argv[argv.index("-w") + 1] == p
+
+
+def test_gtkwave_precheck_says_what_is_missing(monkeypatch, tmp_path):
+    from lanex.controller import gtkwave_mac
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    eng = _Engine(monkeypatch, ready=False)
+    r = gtkwave_mac.precheck()
+    assert r["ok"] is False and r["need"] == "engine" and "Docker" in r["error"]
+    eng.ready = True
+    r = gtkwave_mac.precheck()
+    # need "gtkwave": the RTL IDE then offers to set it up on the next click.
+    assert r["ok"] is False and r["need"] == "gtkwave" and "Tools tab" in r["error"]
+    eng.images.add(gtkwave_mac.IMAGE_TAG)
+    monkeypatch.setattr(container_tools, "ensure_xquartz",
+                        lambda **k: {"ok": False, "need": "display", "error": "x",
+                                     "action": "restart-xquartz"})
+    r = gtkwave_mac.precheck()
+    assert r["action"] == "restart-xquartz"   # the same offer as the other viewers
+    assert gtkwave_mac.precheck(need_display=False)["ok"] is True
+    monkeypatch.setattr(container_tools, "ensure_xquartz", lambda **k: {"ok": True})
+    assert gtkwave_mac.precheck()["ok"] is True
+
+
+def test_gtkwave_macos_install_needs_docker(monkeypatch, tmp_path):
+    monkeypatch.setattr(sys, "platform", "darwin")
     _gtkwave_home(monkeypatch, tmp_path)
-    ran = []
-    monkeypatch.setattr(installer, "_run_argv", lambda *a, **k: ran.append(a) or {"rc": 0})
-    monkeypatch.setattr(installer, "_brew_path", lambda: None)
+    eng = _Engine(monkeypatch, ready=False)
+    started = []
+    monkeypatch.setattr(installer, "_docker_app_path", lambda: "/Applications/Docker.app")
+    monkeypatch.setattr(installer, "start_engine", lambda engine, key=None: started.append(engine) or {})
     r = installer._install_gtkwave_macos("gtkwave")
-    assert r["ok"] is False and "https://brew.sh" in r["reason"] and not ran
-    monkeypatch.setattr(installer, "_brew_path", lambda: "/usr/local/bin/brew")
-    monkeypatch.setattr(gtkwave_mac, "command_line_tools_present", lambda: False)
-    r = installer._install_gtkwave_macos("gtkwave")
-    assert r["ok"] is False and "xcode-select --install" in r["reason"] and not ran
+    assert started == ["docker"]          # Docker Desktop was started first
+    assert r["ok"] is False and r["need"] == "engine" and not eng.runs
 
 
-def test_gtkwave_macos_install_runs_the_build_and_reports(monkeypatch, tmp_path):
+def test_gtkwave_macos_install_builds_checks_and_cleans_up(monkeypatch, tmp_path):
     from lanex.controller import gtkwave_mac
 
     monkeypatch.setattr(sys, "platform", "darwin")
@@ -622,51 +706,88 @@ def test_gtkwave_macos_install_runs_the_build_and_reports(monkeypatch, tmp_path)
     legacy = _perl_launcher(tmp_path / "bin" / "gtkwave")
     monkeypatch.setattr(gtkwave_mac, "_path_hit", lambda: str(legacy))
     monkeypatch.setattr(gtkwave_mac, "_formula_candidates", lambda: [])
-    monkeypatch.setattr(gtkwave_mac, "_executable", lambda p: Path(p).is_file())
-    monkeypatch.setattr(gtkwave_mac, "command_line_tools_present", lambda: True)
-    monkeypatch.setattr(installer, "_brew_path", lambda: "/usr/local/bin/brew")
-    monkeypatch.setattr(installer, "_is_cancelled", lambda key: False)
-    calls = []
-
-    def build_fails(argv, **kw):
-        calls.append(argv)
-        return {"rc": 14}
-
-    monkeypatch.setattr(installer, "_run_argv", build_fails)
+    # A dropped connection on the first build is retried; an older recipe's
+    # image is removed once the new one works.
+    eng = _Engine(monkeypatch, images={"lanex-gtkwave:old"}, build_rcs=[1, 0])
     r = installer._install_gtkwave_macos("gtkwave")
-    assert r["ok"] is False and "Compiling GTKWave failed" in r["reason"]
-    assert calls[0][:2] == ["/bin/bash", "-c"] and gtkwave_mac.GTKWAVE_COMMIT in calls[0][2]
-
-    def build_ok(argv, **kw):
-        _native_bin(home / "tools" / "gtkwave" / "bin" / "gtkwave")
-        return {"rc": 0}
-
-    monkeypatch.setattr(installer, "_run_argv", build_ok)
-    r = installer._install_gtkwave_macos("gtkwave")
-    assert r["ok"] is True and r["path"] == str(home / "tools" / "gtkwave" / "bin" / "gtkwave")
+    assert r["ok"] is True and r["version"] == "GTKWave 3.3.121-1"
+    builds = [a for a in eng.runs if a[1] == "build"]
+    assert len(builds) == 2 and builds[0][builds[0].index("-t") + 1] == gtkwave_mac.IMAGE_TAG
+    assert (home / "tools" / "gtkwave" / "image" / "Dockerfile").read_text(encoding="utf-8") == gtkwave_mac.DOCKERFILE
+    check = [a for a in eng.subs if a[1:3] == ["run", "--rm"]][0]
+    assert check[-3:] == ["sh", "-c", gtkwave_mac.IMAGE_CHECK]
+    assert eng.images == {gtkwave_mac.IMAGE_TAG}
+    assert r["path"] == str(home / "tools" / "gtkwave" / "bin" / "gtkwave")
     assert legacy.exists()  # the user's old app is never deleted
 
 
-def test_gtkwave_macos_uninstall_removes_only_lanex_build(monkeypatch, tmp_path):
+def test_gtkwave_macos_install_fails_plainly(monkeypatch, tmp_path):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    _gtkwave_home(monkeypatch, tmp_path)
+    eng = _Engine(monkeypatch, build_rcs=[1, 1, 1])
+    r = installer._install_gtkwave_macos("gtkwave")
+    assert r["ok"] is False and "Check the connection" in r["reason"]
+    assert len(eng.runs) == 3                          # three tries, then a plain answer
+    from lanex.controller import gtkwave_mac
+    assert not gtkwave_mac.container_ready()
+    # Built, but a library is missing in it: not counted.
+    eng2 = _Engine(monkeypatch, build_rcs=[0], check=(1, ""))
+    r = installer._install_gtkwave_macos("gtkwave")
+    assert r["ok"] is False and "incomplete" in r["reason"]
+    assert not gtkwave_mac.container_ready()
+
+
+def test_gtkwave_macos_uninstall_removes_image_and_folder(monkeypatch, tmp_path):
+    from lanex.controller import gtkwave_mac
+
     monkeypatch.setattr(sys, "platform", "darwin")
     home = _gtkwave_home(monkeypatch, tmp_path)
-    built = _native_bin(home / "tools" / "gtkwave" / "bin" / "gtkwave")
-    (home / "tools" / "gtkwave-src").mkdir(parents=True)
-    other = _native_bin(home / "tools" / "other" / "keep")
+    gtkwave_mac.save_marker("GTKWave 3.3.121-1")
+    gtkwave_mac.write_launcher()
     legacy = _perl_launcher(tmp_path / "bin" / "gtkwave")
+    other = _native_bin(home / "tools" / "other" / "keep")
+    eng = _Engine(monkeypatch, images={gtkwave_mac.IMAGE_TAG, "lanex-gtkwave:old"})
     r = installer.uninstall_tool("gtkwave")
-    assert r["ok"] is True and not built.exists()
-    assert not (home / "tools" / "gtkwave-src").exists()
+    assert r["ok"] is True and not eng.images
+    assert not (home / "tools" / "gtkwave").exists()
     assert other.exists() and legacy.exists()
     again = installer.uninstall_tool("gtkwave")
     assert again["ok"] is True and again.get("already_absent") is True
 
 
+def test_gtkwave_macos_uninstall_with_docker_stopped_says_what_stays(monkeypatch, tmp_path):
+    from lanex.controller import gtkwave_mac
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    _gtkwave_home(monkeypatch, tmp_path)
+    gtkwave_mac.save_marker("GTKWave 3.3.121-1")
+    _Engine(monkeypatch, ready=False)
+    r = installer.uninstall_tool("gtkwave")
+    assert r["ok"] is True and f"docker rmi {gtkwave_mac.IMAGE_TAG}" in r["note"]
+
+
+def test_gtkwave_open_on_mac_returns_the_container_offer(monkeypatch, tmp_path):
+    from lanex.controller import desktop, gtkwave_mac
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    _gtkwave_home(monkeypatch, tmp_path)
+    gtkwave_mac.save_marker("GTKWave 3.3.121-1")
+    monkeypatch.setattr(gtkwave_mac, "precheck",
+                        lambda **k: {"ok": False, "need": "display", "error": "XQuartz…",
+                                     "action": "restart-xquartz", "engine": "docker"})
+    dump = tmp_path / "dump.vcd"
+    dump.write_text("$enddefinitions $end\n")
+    spawned = []
+    monkeypatch.setattr(desktop, "spawn_viewer", lambda *a, **k: spawned.append(a) or {"id": 1, "log": ""})
+    r = desktop.open_in_tool("gtkwave", dump)
+    assert r == {"ok": False, "need": "display", "error": "XQuartz…", "action": "restart-xquartz"}
+    assert not spawned
+
+
 def test_gtkwave_install_routes_to_the_macos_path(monkeypatch):
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(installer, "_install_gtkwave_macos", lambda key: {"ok": True, "via": key})
-    # Routed on every Mac, with or without brew: the macOS path explains a
-    # missing Homebrew instead of falling through to a generic strategy.
+    # Routed on every Mac, with or without brew.
     for brew in ("/usr/local/bin/brew", None):
         monkeypatch.setattr(installer, "_brew_path", lambda b=brew: b)
         assert installer.install_tool("gtkwave") == {"ok": True, "via": "gtkwave"}
@@ -686,6 +807,19 @@ def test_gtkwave_readiness_line_is_plain_words(monkeypatch):
     assert "Tools tab" in gtkwave_mac.BROKEN_MESSAGE
 
 
+def test_gtkwave_container_readiness_needs_no_running_docker(monkeypatch):
+    from lanex.controller import gtkwave_mac, provisioning
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(gtkwave_mac, "status", lambda: {
+        "ready": True, "path": "/h/tools/gtkwave/bin/gtkwave", "legacy": None, "message": "",
+        "container": True, "version": "GTKWave 3.3.121-1"})
+    monkeypatch.setattr(provisioning, "_command_probe",
+                        lambda argv, **k: (_ for _ in ()).throw(AssertionError("ran a command")))
+    probe = provisioning._gtkwave_darwin_probe()
+    assert probe["ready"] is True and probe["detail"] == "GTKWave 3.3.121-1"
+
+
 def test_gtkwave_tools_tab_row_uses_the_shared_check(monkeypatch):
     from lanex.controller import gtkwave_mac
 
@@ -698,6 +832,12 @@ def test_gtkwave_tools_tab_row_uses_the_shared_check(monkeypatch):
             "error": "exit code 2"}
     out = tools_mod._gtkwave_darwin_info(info)
     assert out["installed"] is False and out["error"] == gtkwave_mac.BROKEN_MESSAGE
+    # The container's version is the one read at setup (no container started).
+    monkeypatch.setattr(gtkwave_mac, "status", lambda: {
+        "ready": True, "path": "/h/tools/gtkwave/bin/gtkwave", "legacy": None, "message": "",
+        "container": True, "version": "GTKWave 3.3.121-1"})
+    out = tools_mod._gtkwave_darwin_info({"installed": False, "path": "", "version": "", "error": ""})
+    assert out["installed"] is True and out["version"] == "GTKWave 3.3.121-1"
 
 
 def test_install_script_runs_no_dead_brew_gtkwave_command():
@@ -706,6 +846,10 @@ def test_install_script_runs_no_dead_brew_gtkwave_command():
     assert "brew install gtkwave" not in script
     assert "brew link --overwrite gtkwave" not in script
     assert "install --cask gtkwave" not in script
+    body = script[script.index("brew_stage() {"):]
+    body = body[:body.index("\n}\n")]
+    # The plain path (nothing chosen) says where GTKWave comes from.
+    assert 'has_word "$CH_NATIVE" gtkwave' in body and "Tools tab" in body
 
 
 def test_x11_flags_podman_uses_containers_host_alias(monkeypatch):
