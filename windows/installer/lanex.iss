@@ -372,7 +372,7 @@ var
   LiveLogMemo: TNewMemo;
   OpenLogButton, CopyLogButton, SaveLogButton: TNewButton;
   IdxDocker, IdxPodman: Integer;
-  IdxImage, IdxNative, IdxGds3d, IdxVerilator, IdxIverilog, IdxGraphviz: Integer;
+  IdxImage, IdxNative, IdxVerilator, IdxIverilog, IdxGraphviz: Integer;
   IdxSky130A, IdxSky130B: Integer;
   IdxGf180A, IdxGf180B, IdxGf180C, IdxGf180D: Integer;
   IdxIhp: Integer;
@@ -1433,7 +1433,6 @@ begin
       AddJsonString(Native, 'gtkwave');
     end;
     if CustomCheckListBox.Checked[IdxGraphviz] then AddJsonString(Native, 'graphviz');
-    if CustomCheckListBox.Checked[IdxGds3d] then AddJsonString(Native, 'gds3d');
   end;
 
   PdkList := '';
@@ -1710,7 +1709,7 @@ begin
 
     HasNative := (CustomCheckListBox <> nil) and
       (CustomCheckListBox.Checked[IdxVerilator] or CustomCheckListBox.Checked[IdxIverilog] or
-       CustomCheckListBox.Checked[IdxGraphviz] or CustomCheckListBox.Checked[IdxGds3d]);
+       CustomCheckListBox.Checked[IdxGraphviz]);
     if HasNative then
     begin
       DownloadMB := DownloadMB + 717;
@@ -1909,7 +1908,7 @@ begin
   begin
     ProfileDescLabel.Caption :=
       '• Container engine: Docker'#13#10 +
-      '• Flow && Visualization: Matched LibreLane container image, GDS3D'#13#10 +
+      '• Flow && Visualization: Matched LibreLane container image'#13#10 +
       '• Native EDA Tools: Verilator, Icarus Verilog, Graphviz, GTKWave'#13#10 +
       '• Technology: SkyWater 130 nm (sky130A) starter libraries';
     ProfileDescLabel.Visible := True;
@@ -1921,7 +1920,7 @@ begin
   begin
     ProfileDescLabel.Caption :=
       '• Container engine: Docker'#13#10 +
-      '• Flow && Visualization: Matched LibreLane container image, GDS3D'#13#10 +
+      '• Flow && Visualization: Matched LibreLane container image'#13#10 +
       '• Native EDA Tools: Verilator, Icarus Verilog, Graphviz, GTKWave'#13#10 +
       '• Technology: SKY130A, SKY130B, gf180mcuD, and ihp-sg13g2 with all published libraries';
     ProfileDescLabel.Visible := True;
@@ -2265,7 +2264,6 @@ begin
   IdxVerilator := CustomCheckListBox.AddCheckBox('Verilator (simulation and linting)', '', 0, True, True, False, True, nil);
   IdxIverilog := CustomCheckListBox.AddCheckBox('Icarus Verilog & GTKWave (simulation and waveforms)', '', 0, True, True, False, True, nil);
   IdxGraphviz := CustomCheckListBox.AddCheckBox('Graphviz (flow and report diagrams)', '', 0, True, True, False, True, nil);
-  IdxGds3d := CustomCheckListBox.AddCheckBox('GDS3D (3D layout viewer and runtime support)', '', 0, True, True, False, True, nil);
 
   CustomCheckListBox.AddGroup('Process Design Kits — choose any (Hint: Not sure? Start with SKY130A)', '', 0, nil);
   IdxSky130A := CustomCheckListBox.AddCheckBox('sky130A — SkyWater 130 nm default variant (recommended)', '', 0, True, True, False, True, nil);
@@ -2319,7 +2317,6 @@ begin
         CustomCheckListBox.Checked[IdxVerilator] := ExtractJsonArrayContains(StateContent, 'nativeTools', 'verilator');
         CustomCheckListBox.Checked[IdxIverilog] := ExtractJsonArrayContains(StateContent, 'nativeTools', 'iverilog') or ExtractJsonArrayContains(StateContent, 'nativeTools', 'gtkwave');
         CustomCheckListBox.Checked[IdxGraphviz] := ExtractJsonArrayContains(StateContent, 'nativeTools', 'graphviz');
-        CustomCheckListBox.Checked[IdxGds3d] := ExtractJsonArrayContains(StateContent, 'nativeTools', 'gds3d');
         CustomCheckListBox.Checked[IdxImage] := ExtractJsonBoolValue(StateContent, 'image', True);
 
         CustomCheckListBox.Checked[IdxSky130A] := ExtractJsonArrayContains(StateContent, 'pdks', 'sky130A');

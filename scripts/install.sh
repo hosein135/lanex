@@ -49,7 +49,6 @@ shopt -s extglob 2>/dev/null || true
 #                     into a plain venv at pipx's usual path; there is no
 #                     unpinned fallback when this is set.
 #   LANEX_SKIP_PULL=1 skip the optional container-image pre-pull
-#   LANEX_SKIP_GDS3D=1  skip the optional GDS3D 3D-viewer build/install
 #   LANEX_NO_PIPX=1   skip pipx entirely (escape hatch for a broken pipx);
 #                     installs into the ~/.lanex/venv fallback instead
 #   LANEX_ASSUME_YES=1  never prompt (CI / unattended)
@@ -243,14 +242,12 @@ apt_stage() {
     # Nice-to-haves: each degrades alone. pipx: not packaged before Ubuntu 22.04
     # / Debian 12 (those pythons are too old anyway — caught below).
     apt_run install -y pipx || warn "no apt 'pipx' package — will fall back to pip/venv."
-    # git: the in-app GDS3D viewer build clones its source, and git-based
-    # installs need it. Its absence surfaces much later as a confusing
-    # "gds3d install failed — needs: git" in the Tools tab.
-    apt_run install -y git || warn "git failed to install — the GDS3D build (Tools tab) needs it."
-    # X11 fixed fonts + Mesa GL: without them GDS3D segfaults and GL viewers
-    # open blank windows. Cosmetic for the cockpit itself → never fatal.
-    apt_run install -y xfonts-base libgl1 libgl1-mesa-dri libegl1 \
-        || warn "GL/font packages failed to install — desktop viewers may need them later (Tools tab offers a one-click fix)."
+    # git: a pip install from a git URL (LANEX_FROM=git+https://…) needs it.
+    apt_run install -y git || warn "git failed to install — an install from a git URL (LANEX_FROM=git+…) needs it."
+    # Mesa GL: without it the GL viewers (KLayout, the OpenROAD GUI) open
+    # blank windows. Cosmetic for the cockpit itself → never fatal.
+    apt_run install -y libgl1 libgl1-mesa-dri libegl1 \
+        || warn "GL packages failed to install — desktop viewers may need them later (LanEx offers a one-click fix when one opens)."
     # gtkwave: the RTL IDE's "Open in GTKWave" waveform viewer. Optional —
     # the built-in canvas viewer works without it; the Tools tab can retry.
     apt_run install -y gtkwave \
@@ -262,9 +259,9 @@ dnf_stage() {
     $SUDO dnf install -y python3 python3-pip \
         || die "dnf could not install python3. Fix dnf, then re-run."
     $SUDO dnf install -y pipx || warn "no dnf 'pipx' package — will fall back to pip/venv."
-    $SUDO dnf install -y git || warn "git failed to install — the GDS3D build (Tools tab) needs it."
-    $SUDO dnf install -y mesa-dri-drivers xorg-x11-fonts-misc \
-        || warn "GL/font packages failed — desktop viewers may need them later."
+    $SUDO dnf install -y git || warn "git failed to install — an install from a git URL (LANEX_FROM=git+…) needs it."
+    $SUDO dnf install -y mesa-dri-drivers \
+        || warn "GL packages failed — desktop viewers may need them later."
     $SUDO dnf install -y gtkwave \
         || warn "gtkwave failed to install — the RTL IDE's 'Open in GTKWave' needs it (Tools tab can retry)."
 }
@@ -274,9 +271,9 @@ pacman_stage() {
     $SUDO pacman -Sy --noconfirm --needed python \
         || die "pacman could not install python. Fix pacman, then re-run."
     $SUDO pacman -S --noconfirm --needed python-pipx || warn "no 'python-pipx' — will fall back to pip/venv."
-    $SUDO pacman -S --noconfirm --needed git || warn "git failed to install — the GDS3D build (Tools tab) needs it."
-    $SUDO pacman -S --noconfirm --needed mesa xorg-fonts-misc \
-        || warn "GL/font packages failed — desktop viewers may need them later."
+    $SUDO pacman -S --noconfirm --needed git || warn "git failed to install — an install from a git URL (LANEX_FROM=git+…) needs it."
+    $SUDO pacman -S --noconfirm --needed mesa \
+        || warn "GL packages failed — desktop viewers may need them later."
     $SUDO pacman -S --noconfirm --needed gtkwave \
         || warn "gtkwave failed to install — the RTL IDE's 'Open in GTKWave' needs it (Tools tab can retry)."
 }
@@ -286,9 +283,9 @@ zypper_stage() {
     $SUDO zypper --non-interactive install python3 python3-pip \
         || die "zypper could not install python3. Fix zypper, then re-run."
     $SUDO zypper --non-interactive install python3-pipx || warn "no 'python3-pipx' — will fall back to pip/venv."
-    $SUDO zypper --non-interactive install git-core || warn "git failed to install — the GDS3D build (Tools tab) needs it."
-    $SUDO zypper --non-interactive install Mesa-dri xorg-x11-fonts-legacy \
-        || warn "GL/font packages failed — desktop viewers may need them later."
+    $SUDO zypper --non-interactive install git-core || warn "git failed to install — an install from a git URL (LANEX_FROM=git+…) needs it."
+    $SUDO zypper --non-interactive install Mesa-dri \
+        || warn "GL packages failed — desktop viewers may need them later."
     $SUDO zypper --non-interactive install gtkwave \
         || warn "gtkwave failed to install — the RTL IDE's 'Open in GTKWave' needs it (Tools tab can retry)."
 }
@@ -683,53 +680,6 @@ prepull_image() {
     fi
 }
 
-gds3d_stage() {
-    # GDS3D (3D layout viewer) has no package-manager release anywhere — Linux
-    # builds it from source, macOS installs the repo's prebuilt GDS3D.app. We
-    # drive LanEx's own installer (`lanex --install-tool gds3d`), the exact code
-    # path behind the Tools tab's Install button, so every foolproofing it has
-    # (dev-header auto-detect, X11 fonts, CLT check, Rosetta hint) applies here
-    # too. Entirely best-effort: a failure never breaks the LanEx install — the
-    # Tools tab can always retry.
-    if [ "${LANEX_SKIP_GDS3D:-0}" = "1" ]; then
-        note "LANEX_SKIP_GDS3D=1 — skipping the GDS3D 3D viewer."
-        return 0
-    fi
-    say "GDS3D 3D layout viewer (optional, best-effort)"
-    gds3d_deps
-    if "$LAUNCHER" --install-tool gds3d; then
-        note "GDS3D installed."
-    else
-        warn "GDS3D didn't install automatically — everything else still works."
-        note "Install it any time from the cockpit:  Tools tab → GDS3D → Install"
-    fi
-}
-
-gds3d_deps() {
-    # Build deps first, per package manager. The apt path can self-install these
-    # from inside the app later; dnf/pacman/zypper cannot, so seed them now.
-    # The interactive installer seeds them too: its component step runs without
-    # a terminal and so cannot ask for a password half-way through a build.
-    case "$PKG" in
-        apt)    apt_run install -y \
-                    build-essential libx11-dev libxmu-dev libxi-dev \
-                    libgl1-mesa-dev libglu1-mesa-dev freeglut3-dev \
-                    || warn "GDS3D build deps failed — the Tools tab can retry them later." ;;
-        dnf)    $SUDO dnf install -y gcc-c++ make libX11-devel libXmu-devel libXi-devel \
-                    mesa-libGL-devel mesa-libGLU-devel freeglut-devel \
-                    || warn "GDS3D build deps failed — install them manually, then use the Tools tab." ;;
-        pacman) $SUDO pacman -S --noconfirm --needed base-devel libx11 libxmu libxi mesa glu freeglut \
-                    || warn "GDS3D build deps failed — install them manually, then use the Tools tab." ;;
-        zypper) $SUDO zypper --non-interactive install gcc-c++ make libX11-devel libXmu-devel libXi-devel \
-                    Mesa-libGL-devel glu-devel freeglut-devel \
-                    || warn "GDS3D build deps failed — install them manually, then use the Tools tab." ;;
-        *)      : ;;  # macOS: prebuilt app, no build deps; unknown: let the installer decide
-    esac
-    # GDS3D's runtime: the X11 "fixed" fonts and Mesa's DRI drivers (it opens a
-    # blank window or crashes without them). apt_stage already added these.
-    return 0
-}
-
 wsl_notes() {
     [ "$WSL" = "1" ] || return 0
     if [ "$WSL1" = "1" ]; then
@@ -754,7 +704,7 @@ wsl_notes() {
 CH_PROFILE=""        # ''=classic flow; recommended | complete | minimal | custom
 CH_ENGINE="docker"   # docker | podman | none
 CH_IMAGE=1           # the matched LibreLane container image
-CH_NATIVE=""         # space list: verilator iverilog gtkwave graphviz gds3d
+CH_NATIVE=""         # space list: verilator iverilog gtkwave graphviz
 CH_PDKS=""           # space list of PDK variants
 CH_LIBS_SKY=""       # optional SKY130 libraries (applied to each sky130 variant)
 CH_LIBS_GF=""        # optional gf180mcuD libraries
@@ -762,7 +712,7 @@ MANIFEST=""
 CHOICES=""
 DOCKER_GROUP_ADDED=0
 
-NATIVE_ALL="verilator iverilog gtkwave graphviz gds3d"
+NATIVE_ALL="verilator iverilog gtkwave graphviz"
 SKY_EXTRA_ALL="sky130_fd_sc_hdll sky130_fd_sc_hs sky130_fd_sc_lp sky130_fd_sc_ls sky130_fd_sc_ms sky130_fd_pr_reram"
 GF_EXTRA_ALL="gf180mcu_as_sc_mcu7t3v3 gf180mcu_osu_sc_gp12t3v3 gf180mcu_osu_sc_gp9t3v3 gf180mcu_ocd_io gf180mcu_ocd_alpha_large gf180mcu_ocd_alpha_misc gf180mcu_ocd_alpha_small"
 
@@ -845,7 +795,8 @@ print("CH_PROFILE=" + shlex.quote(p))
 if p == "custom":
     print("CH_ENGINE=" + shlex.quote(str(d.get("engine", "docker"))))
     print("CH_IMAGE=" + ("1" if d.get("image", True) else "0"))
-    print("CH_NATIVE=" + q(d.get("nativeTools", [])))
+    # GDS3D is no longer offered: a choice saved by an older installer drops it.
+    print("CH_NATIVE=" + q([x for x in d.get("nativeTools", []) if x != "gds3d"]))
     print("CH_PDKS=" + q(d.get("pdks", [])))
     print("CH_LIBS_SKY=" + q(sky))
     print("CH_LIBS_GF=" + q(libs.get("gf180mcuD", []) or []))
@@ -899,7 +850,6 @@ est_compute() {
             iverilog)  dl=$((dl+4));  disk=$((disk+12)) ;;
             gtkwave)   dl=$((dl+6));  disk=$((disk+25)) ;;
             graphviz)  dl=$((dl+8));  disk=$((disk+35)) ;;
-            gds3d)     dl=$((dl+230)); disk=$((disk+800)) ;;
         esac
     done
     if [ "$CH_IMAGE" = 1 ]; then dl=$((dl+1515)); disk=$((disk+7700+3072)); fi
@@ -949,10 +899,6 @@ fetch_url() {  # url dest
     return 1
 }
 
-# The GDS3D source commit LanEx builds; the same pin scripts/build_windows_release.py
-# writes into the Windows build manifest.
-GDS3D_COMMIT="${LANEX_GDS3D_COMMIT:-dc6d965225c9f5ed2a6faefb7ea30665429060fe}"
-
 app_python() {  # the interpreter of the installed LanEx (pipx venv or ~/.lanex/venv)
     local first
     first="$(head -n 1 "$LAUNCHER" 2>/dev/null)"
@@ -990,13 +936,13 @@ fetch_manifest() {
                 || { rm -f "$assets.tmp"; warn "PDK checksum list unavailable; PDK downloads are checked by their pinned commit only."; assets=""; }
         fi
         apy="$(app_python)"
-        "$apy" - "$MANIFEST.tmp" "$GDS3D_COMMIT" "$assets" << 'EOFPY' \
+        "$apy" - "$MANIFEST.tmp" "$assets" << 'EOFPY' \
             || die "Could not prepare the component manifest from the installed LanEx (see the log above).
    Re-run the same command; if it repeats, report the log."
 import importlib.metadata as md, json, sys
 from lanex.controller import pdk_catalog as pc
 from lanex.controller import container_run as cr
-out, gds3d, assets = sys.argv[1], sys.argv[2], sys.argv[3]
+out, assets = sys.argv[1], sys.argv[2]
 ver = md.version("librelane")
 digest = cr._KNOWN_IMAGE_DIGESTS.get(ver, "")
 if not digest:
@@ -1012,7 +958,6 @@ m = {
     "source": {"kind": "install.sh", "lanex": md.version("lanex")},
     "dependencies": {"librelane": ver, "ciel": md.version("ciel")},
     "image": {"reference": "ghcr.io/librelane/librelane:%s" % ver, "digest": digest},
-    "gds3d": {"repository": "trilomix/GDS3D", "commit": gds3d},
     "pdkPins": {"families": dict(pc.PINNED_PDK_VERSIONS), "variants": variants},
     "pdkCatalog": catalog,
     "sizeEstimates": {"estimatedImageDownloadBytes": 1589137899},
@@ -1144,9 +1089,7 @@ engine_stage() {
 
 native_stage() {
     local pkgs="" w
-    for w in $CH_NATIVE; do
-        case "$w" in gds3d) ;; *) pkgs="$pkgs $w" ;; esac
-    done
+    for w in $CH_NATIVE; do pkgs="$pkgs $w"; done
     [ "$OS" = "macos" ] && { note "macOS: LanEx installs the tools with Homebrew in the next step."; return 0; }
     if [ -n "${pkgs// /}" ]; then
         say "Native tools:${pkgs}"
@@ -1155,10 +1098,6 @@ native_stage() {
         if ! pkg_install $pkgs; then
             for w in $pkgs; do pkg_install "$w" || warn "${w} could not be installed with ${PKG}."; done
         fi
-    fi
-    if has_word "$CH_NATIVE" gds3d; then
-        say "GDS3D build dependencies"
-        gds3d_deps
     fi
     return 0
 }
@@ -1837,7 +1776,7 @@ prof_bullets() {  # profile -> BUL=(lines)
         recommended) BUL=(
             "Container engine: Docker"
             "LibreLane tool image, matched to this LanEx and pinned by digest"
-            "Verilator, Icarus Verilog, GTKWave, Graphviz, GDS3D 3D viewer"
+            "Verilator, Icarus Verilog, GTKWave, Graphviz"
             "SkyWater 130 nm PDK (sky130A) with the starter libraries"
             "Turnkey: open LanEx and run a design end to end") ;;
         custom) BUL=(
@@ -1964,7 +1903,6 @@ custom_build() {
     c_add c verilator "Verilator" "25 MB" "Fast Verilog simulation and linting."
     c_add c iverilog "Icarus Verilog & GTKWave" "10 MB" "Event-driven simulation and the waveform viewer."
     c_add c graphviz "Graphviz" "8 MB" "Draws the flow and report diagrams."
-    c_add c gds3d "GDS3D" "230 MB" "3D layout viewer; built from its pinned source commit (needs a compiler, which is installed for it)."
     c_add g "" "Process design kits ${G_DOT} not sure? start with sky130A" "" ""
     c_add c sky130A "sky130A ${G_DOT} SkyWater 130 nm" "330 MB" "The default SKY130 variant, the one most open designs use. Starter libraries: hd, hvl, io, primitives, SRAM macros."
     c_add c sky130B "sky130B ${G_DOT} SkyWater 130 nm, ReRAM/SONOS" "shared" "SKY130 with the ReRAM/SONOS layers. Shares its download with sky130A."
@@ -2003,7 +1941,7 @@ custom_from_state() {
         case "$id" in
             docker|podman|none) [ "$CH_ENGINE" = "$id" ] && CV[$i]=1 ;;
             image) [ "$CH_IMAGE" = 1 ] && CV[$i]=1 ;;
-            verilator|graphviz|gds3d) has_word "$CH_NATIVE" "$id" && CV[$i]=1 ;;
+            verilator|graphviz) has_word "$CH_NATIVE" "$id" && CV[$i]=1 ;;
             iverilog) { has_word "$CH_NATIVE" iverilog || has_word "$CH_NATIVE" gtkwave; } && CV[$i]=1 ;;
             sky:*) has_word "$CH_LIBS_SKY" "${id#sky:}" && CV[$i]=1 ;;
             gf:*) has_word "$CH_LIBS_GF" "${id#gf:}" && CV[$i]=1 ;;
@@ -2023,7 +1961,7 @@ custom_to_state() {
         case "$id" in
             docker|podman|none) CH_ENGINE="$id" ;;
             image) CH_IMAGE=1 ;;
-            verilator|graphviz|gds3d) CH_NATIVE="${CH_NATIVE:+$CH_NATIVE }$id" ;;
+            verilator|graphviz) CH_NATIVE="${CH_NATIVE:+$CH_NATIVE }$id" ;;
             iverilog) CH_NATIVE="${CH_NATIVE:+$CH_NATIVE }iverilog gtkwave" ;;
             sky:*) CH_LIBS_SKY="${CH_LIBS_SKY:+$CH_LIBS_SKY }${id#sky:}" ;;
             gf:*) CH_LIBS_GF="${CH_LIBS_GF:+$CH_LIBS_GF }${id#gf:}" ;;
@@ -2197,7 +2135,7 @@ review_tools() {
     for w in $CH_NATIVE; do
         case "$w" in
             verilator) w="Verilator" ;; iverilog) w="Icarus Verilog" ;; gtkwave) w="GTKWave" ;;
-            graphviz) w="Graphviz" ;; gds3d) w="GDS3D" ;;
+            graphviz) w="Graphviz" ;;
         esac
         out="${out:+$out ${G_DOT} }$w"
     done
@@ -2335,8 +2273,7 @@ plan_rows() {
             gtkwave) nat="${nat:+$nat, }GTKWave" ;; graphviz) nat="${nat:+$nat, }Graphviz" ;;
         esac
     done
-    { [ -n "$nat" ] || has_word "$CH_NATIVE" gds3d; } && row_add native "${nat:-Build tools for GDS3D}" 3 60
-    has_word "$CH_NATIVE" gds3d && row_add gds3d "GDS3D 3D viewer ${G_DOT} build" 4 150
+    [ -n "$nat" ] && row_add native "$nat" 3 60
     [ "$CH_IMAGE" = 1 ] && row_add image "LibreLane tool image ${G_DOT} 1.5 GB" 30 600
     for fam in $(pdk_families); do
         vs=""
@@ -2460,7 +2397,6 @@ ui_jf() {  # json key -> REPLY (flat string/number field; good enough for our ev
 ui_map_component() {  # finalizer component -> row index (or -1)
     case "$1" in
         engine:*)          row_idx engine ;;
-        native:gds3d|gds3d) row_idx gds3d ;;
         native:*)          row_idx native ;;
         container:image)   row_idx image ;;
         pdk-family:*)      row_idx "pdk:${1#pdk-family:}" ;;
@@ -2601,7 +2537,7 @@ shortcut_stage() {  # app shortcut (LanEx.app / .desktop) -> SHORTCUT_MSG; never
     return 0
 }
 
-stage_final() {  # the finalizer covers gds3d, image, PDKs and the last check
+stage_final() {  # the finalizer covers the image, PDKs and the last check
     finalize_stage
 }
 
@@ -2649,7 +2585,7 @@ run_row_final() {
     LX_STEPLOG="$LX_DIR/step-final.log"; : > "$LX_STEPLOG"; LX_SEEN=0
     rm -f "$LX_FAILMSG"
     for (( j = 0; j < RN; j++ )); do
-        case "${RK[$j]}" in gds3d|image|pdk:*|verify) row_start "$j"; break ;; esac
+        case "${RK[$j]}" in image|pdk:*|verify) row_start "$j"; break ;; esac
     done
     ( stage_final; rc=$?; state_save; exit $rc ) >> "$LX_STEPLOG" 2>&1 < /dev/null &
     LX_PID=$!
@@ -3065,7 +3001,6 @@ main() {
         [ "$CH_PROFILE" = "minimal" ] || stage_components
     else
         prepull_image
-        gds3d_stage
     fi
     wsl_notes
     shortcut_stage

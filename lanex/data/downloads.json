@@ -1,15 +1,11 @@
 {
  "schema": 1,
- "comment": "Every download the app itself makes, pinned: the LibreLane image by digest, GDS3D by commit, PDK files by SHA-256 (the same list Windows Setup uses: windows/setup/pdk-assets.json). test_downloads_manifest.py keeps them in step.",
+ "comment": "Every download the app itself makes, pinned: the LibreLane image by digest, PDK files by SHA-256 (the same list Windows Setup uses: windows/setup/pdk-assets.json). test_downloads_manifest.py keeps them in step.",
  "image": {
   "repository": "ghcr.io/librelane/librelane",
   "digests": {
    "3.0.4": "sha256:eab07a50fa9ae481f631d904bd9fbaa99752c587fdbddb7c8cf2ac04208eecd9"
   }
- },
- "gds3d": {
-  "repo": "https://github.com/trilomix/GDS3D",
-  "commit": "dc6d965225c9f5ed2a6faefb7ea30665429060fe"
  },
  "engines": {
   "linux": "distribution packages (docker.io or podman) through the package manager, never a downloaded script",

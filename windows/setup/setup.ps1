@@ -63,7 +63,6 @@ param(
     [string]$BakedPackageInventoryPath = '',
     [string]$ImageReference = 'ghcr.io/librelane/librelane:3.0.4',
     [string]$ImageDigest,
-    [string]$Gds3dCommit,
     [string]$PreflightFixturePath,
     [string]$FeatureFixturePath,
     [string]$ResumeInstallerPath,
@@ -277,7 +276,7 @@ function ConvertTo-NormalizedChoices($Manifest, $RawChoices) {
         }
         return [pscustomobject][ordered]@{
             schema = 1; profile = 'recommended'; engine = 'docker'; image = $true
-            nativeTools = @('verilator', 'iverilog', 'graphviz', 'gtkwave', 'gds3d')
+            nativeTools = @('verilator', 'iverilog', 'graphviz', 'gtkwave')
             pdks = @('sky130A'); libraries = $recLibs
         }
     }
@@ -295,7 +294,7 @@ function ConvertTo-NormalizedChoices($Manifest, $RawChoices) {
         }
         return [pscustomobject][ordered]@{
             schema = 1; profile = $resolvedProfile; engine = 'docker'; image = $true
-            nativeTools = @('verilator', 'iverilog', 'graphviz', 'gtkwave', 'gds3d')
+            nativeTools = @('verilator', 'iverilog', 'graphviz', 'gtkwave')
             pdks = $maxPdks; libraries = $maxLibs
         }
     }
@@ -313,7 +312,10 @@ function ConvertTo-NormalizedChoices($Manifest, $RawChoices) {
     $imageValue = Get-ChoiceProperty $RawChoices 'image' $true
     if ($imageValue -isnot [bool]) { throw 'image must be true or false.' }
     $image = [bool]$imageValue
-    $allowedTools = @('verilator', 'iverilog', 'graphviz', 'gtkwave', 'gds3d')
+    $allowedTools = @('verilator', 'iverilog', 'graphviz', 'gtkwave')
+    # Tools LanEx no longer installs. A state file from an older Setup can still
+    # list one; it is skipped, never an error that blocks an upgrade or repair.
+    $retiredTools = @('gds3d')
     $nativeProperty = $RawChoices.PSObject.Properties['nativeTools']
     if ($null -ne $nativeProperty -and $nativeProperty.Value -isnot [array]) {
         throw 'nativeTools must be an array.'
@@ -321,6 +323,7 @@ function ConvertTo-NormalizedChoices($Manifest, $RawChoices) {
     $nativeRaw = if ($null -eq $nativeProperty) { $allowedTools } else { @($nativeProperty.Value) }
     $native = @()
     foreach ($tool in @($nativeRaw)) {
+        if ($tool -is [string] -and $tool -in $retiredTools) { continue }
         if ($tool -isnot [string] -or $tool -notin $allowedTools) {
             throw "Unsupported native tool selection: $tool"
         }
@@ -1288,7 +1291,7 @@ function Reset-ChangedComponents($State, $Manifest) {
 function New-BuildManifest {
     foreach ($required in @($OutputPath, $SourceSha, $WheelPath, $InstallScriptPath,
             $ProvisionScriptPath, $SelftestPath, $ConstraintsPath, $CatalogPath, $PdkPinsPath,
-            $RootfsUrl, $RootfsSha256, $ImageDigest, $Gds3dCommit, $LockPath, $PdkAssetsPath, $AptSnapshot)) {
+            $RootfsUrl, $RootfsSha256, $ImageDigest, $LockPath, $PdkAssetsPath, $AptSnapshot)) {
         if ([string]::IsNullOrWhiteSpace($required)) { throw 'NewManifest is missing a required argument.' }
     }
     if ($SourceSha -notmatch '^[0-9a-fA-F]{40}$') { throw 'SourceSha must be a full commit SHA.' }
@@ -1297,7 +1300,6 @@ function New-BuildManifest {
         throw 'BakedRootfsSha256 is invalid.'
     }
     if ($ImageDigest -notmatch '^sha256:[0-9a-fA-F]{64}$') { throw 'ImageDigest must be an immutable sha256 digest.' }
-    if ($Gds3dCommit -notmatch '^[0-9a-fA-F]{40}$') { throw 'Gds3dCommit must be a full commit SHA.' }
     if ($AptSnapshot -notmatch '^[0-9]{8}T[0-9]{6}Z$') { throw 'AptSnapshot must be a snapshot.ubuntu.com ID like 20261023T000000Z.' }
     $pdkAssets = Read-JsonFile $PdkAssetsPath 'PDK asset pins'
     $catalog = Read-JsonFile $CatalogPath 'Capability catalog'
@@ -1345,7 +1347,6 @@ function New-BuildManifest {
         python = [ordered]@{ supported = @('3.12'); constraintsFile = [IO.Path]::GetFileName($ConstraintsPath); lockFile = [IO.Path]::GetFileName($LockPath) }
         dependencies = [ordered]@{ librelane = '3.0.4'; ciel = '2.6.1' }
         image = [ordered]@{ reference = $ImageReference; digest = $ImageDigest.ToLowerInvariant() }
-        gds3d = [ordered]@{ repository = 'trilomix/GDS3D'; commit = $Gds3dCommit.ToLowerInvariant() }
         pdkPins = $pins
         pdkCatalog = $catalog.pdk_catalog
         pdkAssets = $pdkAssets

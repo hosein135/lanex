@@ -62,8 +62,10 @@ def test_container_viewers_are_told_to_use_x11() -> None:
 def test_appliance_installs_gui_runtime_and_x11_profile_before_first_launch() -> None:
     provision = (REPO / "windows/provision/provision.sh").read_text(encoding="utf-8")
     stage = provision[provision.index("gui_runtime() {"):provision.index("# ---------------------------------------------------------------- 5. docker --")]
-    for package in ("libgl1-mesa-dri", "libegl1", "xfonts-base", "libxcb-cursor0"):
+    for package in ("libgl1-mesa-dri", "libegl1", "libxcb-cursor0"):
         assert package in stage
+    # xfonts-base was only for GDS3D, which LanEx no longer installs.
+    assert "xfonts-base" not in stage
     assert "/etc/profile.d/lanex-wslg.sh" in stage and "unset WAYLAND_DISPLAY" in stage
     main = provision[provision.index("main() {"):]
     steps = [line.strip() for line in main.splitlines()]

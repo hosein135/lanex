@@ -55,10 +55,9 @@ INSTALL_SH="${LANEX_INSTALL_SCRIPT:-}"
 BAKE="${LANEX_BAKE:-0}"
 CANCEL_FILE="${LANEX_SETUP_CANCEL_FILE:-/run/lanex/setup.cancel}"
 
-# GDS3D and the LibreLane image are selected components.  They are deliberately
+# The LibreLane image and the other selected components are deliberately
 # deferred until the imported appliance has rebooted with systemd and its Docker
 # daemon is usable.  Bare and baked images therefore execute the same finalizer.
-SKIP_GDS3D=1
 UPDATE_MODE="${LANEX_UPDATE_MODE:-0}"
 UPDATE_ROLLBACK_ROOT="/var/lib/lanex/update-rollback/${LANEX_INSTALL_ID:-unknown}"
 
@@ -496,14 +495,14 @@ base_packages() {
 }
 
 # ------------------------------------------------------------ 4b. GUI runtime --
-# The desktop viewers (KLayout, GDS3D, GTKWave, the OpenROAD GUI) draw through
-# WSLg. A fresh Ubuntu WSL image ships no Mesa drivers and no legacy X fonts, so
-# the first launch used to open a blank, taskbar-only "[WARN: COPY MODE]" window
-# or crash, and LanEx only tried to install the missing pieces at that moment.
+# The desktop viewers (KLayout, GTKWave, the OpenROAD GUI) draw through WSLg.
+# A fresh Ubuntu WSL image ships no Mesa drivers, so the first launch used to
+# open a blank, taskbar-only "[WARN: COPY MODE]" window, and LanEx only tried
+# to install the missing pieces at that moment.
 # Install them here instead, once, with the rest of the appliance.
 gui_runtime() {
     say "Desktop viewer support (WSLg)"
-    $APT install -y --no-install-recommends         libgl1 libgl1-mesa-dri libegl1 libglu1-mesa         xfonts-base x11-utils fonts-dejavu-core         libxcb-cursor0 libxkbcommon-x11-0         || warn "some desktop viewer libraries could not be installed; LanEx retries when a viewer is opened."
+    $APT install -y --no-install-recommends         libgl1 libgl1-mesa-dri libegl1 libglu1-mesa         x11-utils fonts-dejavu-core         libxcb-cursor0 libxkbcommon-x11-0         || warn "some desktop viewer libraries could not be installed; LanEx retries when a viewer is opened."
     # Every shell inside the appliance (the tray's "Open shell", anything a
     # user starts by hand) gets the same X11-only display environment the
     # launcher gives the LanEx server. systemd's /run/user/<uid> has no WSLg
@@ -526,7 +525,7 @@ if [ -n "${WSL_DISTRO_NAME:-}" ] && [ -z "${LANEX_HW_GL:-}${LIBRELANE_GUI_WSL_HW
 fi
 EOS
     chmod 0644 /etc/profile.d/lanex-wslg.sh
-    note "Mesa GL drivers, X11 fonts and the X11-only display profile are in place."
+    note "Mesa GL drivers and the X11-only display profile are in place."
 }
 
 # ---------------------------------------------------------------- 5. docker --
@@ -653,10 +652,10 @@ install_lanex() {
     say "LanEx"
     # The repo's own universal installer, in silent mode, as the appliance user.
     # Everything it does — python3/venv, pipx-with-venv-fallback, the
-    # /usr/local/bin/lanex symlink, GL drivers, X11 fonts, gtkwave — is already
+    # /usr/local/bin/lanex symlink, GL drivers, gtkwave — is already
     # debugged across distros; duplicating any of it here would mean two
     # installers to keep in sync. Deliberately skipped:
-    #   LANEX_SKIP_PULL / LANEX_SKIP_GDS3D — explicitly deferred to finalize(),
+    #   LANEX_SKIP_PULL — the image pull is explicitly deferred to finalize(),
     #                       after systemd/the selected engine are live. The
     #                       finalizer invokes
     #                       the same LanEx backends and treats selected failures
@@ -717,7 +716,7 @@ install_lanex() {
     prepare_update_rollback
     runuser -m -u "$APP_USER" -- env HOME="/home/${APP_USER}" USER="$APP_USER" \
         LOGNAME="$APP_USER" PATH="/usr/local/bin:/usr/bin:/bin" \
-        LANEX_ASSUME_YES=1 LANEX_SKIP_PULL=1 LANEX_SKIP_GDS3D="$SKIP_GDS3D" \
+        LANEX_ASSUME_YES=1 LANEX_SKIP_PULL=1 \
         LANEX_REPO="$REPO" LANEX_REF="$REF" LANEX_FROM="$source" \
         LANEX_PIP_CONSTRAINT="$constraint" LANEX_PIP_LOCK="$lock" bash "$installer" \
         || { [ "$UPDATE_MODE" = "1" ] && rollback_update; die "the LanEx installer did not finish.
@@ -827,7 +826,7 @@ finalize() {
     if getent group docker >/dev/null 2>&1 && ! id -nG "$APP_USER" 2>/dev/null | tr ' ' '\n' | grep -qx docker; then
         usermod -aG docker "$APP_USER" 2>/dev/null && note "added ${APP_USER} to the docker group."
     fi
-    # The appliance user owns its home, Ciel store, image lock and GDS3D build.
+    # The appliance user owns its home, Ciel store and image lock.
     # Running the strict CLI as root would recreate the historical root-owned
     # PDK store failure and would violate the per-user appliance contract.
     runuser -m -u "$APP_USER" -- env HOME="/home/${APP_USER}" USER="$APP_USER" \
@@ -923,7 +922,7 @@ main() {
     write_identity_marker
     check_cancel
     verify
-    note "DEFERRED(selected-components): image, native support tools, GDS3D and PDKs run after the systemd boot."
+    note "DEFERRED(selected-components): image, native support tools and PDKs run after the systemd boot."
     # After verify(), never before: a broken appliance must fail the checks
     # while its logs are still there to read.
     bake

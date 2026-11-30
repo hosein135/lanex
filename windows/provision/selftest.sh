@@ -61,8 +61,8 @@ case "$ENGINE" in
 esac
 # Both preconditions the appliance's "you never need a terminal" promise rests
 # on. The home dir is where the launcher's `cd ~` puts the server and where new
-# designs land; apt-get is what the Tools tab installs a build toolchain with
-# (GDS3D). Without either, the cockpit hands the user a shell command instead.
+# designs land; apt-get is what the Tools tab installs native tools with.
+# Without either, the cockpit hands the user a shell command instead.
 check "$APP_USER can write in its home" \
     "runuser -l '$APP_USER' -c 'touch ~/.lanex-selftest && rm -f ~/.lanex-selftest'"
 check "apt-get is available for tool installs" "command -v apt-get"

@@ -92,9 +92,9 @@ func (t *tray) onReady() {
 		"See your designs in File Explorer")
 	// The escape hatch, and the reason it is a menu item rather than a console
 	// kept open behind the app: nothing supported needs it (LanEx installs its
-	// own toolchains, GDS3D included), but a user who wants to run something
-	// LanEx has no button for should not be told their only option is to
-	// reinstall Ubuntu. Zero cost until clicked.
+	// own toolchains), but a user who wants to run something LanEx has no
+	// button for should not be told their only option is to reinstall Ubuntu.
+	// Zero cost until clicked.
 	shell := systray.AddMenuItem("Open LanEx shell",
 		"A terminal inside LanEx's environment, in your projects folder")
 	// Works when the server won't start, unlike the app's own button (diag.go).
