@@ -91,6 +91,20 @@ gh attestation verify LanEx-Setup.exe -R lanex-eda/lanex
 - zizmor (in the Lint job) enforces all of the above on every change, and
   checks online that each pinned SHA is a real commit of that action.
 
+## When a run is red
+
+- **Start with the summary.** Open the run's Summary tab: CI result lists
+  every job, and the test job's table names each failing test and what it
+  protects.
+- **"Not acquired by a runner", or a job cancelled that nobody cancelled.**
+  GitHub had no machine free (macOS arm64 runners run short at times).
+  Nothing is wrong with the code: use *Re-run failed jobs*.
+- **Differential or the live API job.** Their logs are attached to the run
+  as an artifact (`differential-evidence`, `api-e2e-logs`) whenever they
+  fail: the server log, each run's `flow.log`, the project's queue.
+- **Never** turn a check off or mark it allowed-to-fail to get a green run.
+  A check that is wrong gets fixed; a flaky test gets its cause fixed.
+
 ## Releasing
 
 1. Set `[project] version` in `pyproject.toml` to the release version and
