@@ -1,19 +1,6 @@
-# The flake is the shell that actually runs. It uses nixpkgs Hydra builds for
-# Yosys, OpenROAD (and its sta binary), Magic, KLayout, Icarus, Verilator,
-# GTKWave, and Graphviz. nix-eda still supplies VLSI Netgen, because nixpkgs'
-# `netgen` is a different program and this pin has no `netgen-vlsi`.
-{ pkgs }:
-pkgs.mkShell {
-  packages = with pkgs; [
-    yosys
-    openroad
-    magic-vlsi
-    klayout
-    iverilog
-    verilator
-    gtkwave
-    graphviz
-    git
-    coreutils
-  ];
-}
+# The running shell is LibreLane's published devShell (flake.nix re-exports
+# librelane.devShells). That is the build already in the FOSSi cache:
+# Yosys, OpenROAD, OpenSTA, Magic, Netgen, KLayout, Verilator, Icarus,
+# GTKWave, and Graphviz. Do not replace those packages here; a different
+# hash makes Nix compile them.
+{ }

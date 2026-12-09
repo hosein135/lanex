@@ -1030,25 +1030,25 @@ def _strategy_scoop(env: Dict[str, Any], key: str) -> Optional[List[str]]:
 
 
 # ---- Strategy: Nix ----
-# Hydra builds from the nixpkgs pin. nix-eda/LibreLane expressions of the
-# same tools are source builds. Netgen stays nix-eda: nixpkgs `netgen` is
-# the NGSolve mesh generator, and this pin has no `netgen-vlsi`.
-_NIXPKGS_EDA = "github:nixos/nixpkgs/b3aad468604d3e488d627c0b43984eb60e75e782"
-_NIX_EDA = "github:fossi-foundation/nix-eda/8f990fb77529c09e540e453cd836af9930ec58db"
+# The LibreLane flake output is the pre-built toolchain (FOSSi cache).
+# `default` is the Python package whose PATH contains Yosys, OpenROAD,
+# Magic, Netgen, KLayout, Verilator, and Icarus. GTKWave and Graphviz are
+# ordinary nixpkgs packages.
+_LIBRELANE_FLAKE = "github:librelane/librelane/1e4f4d5bf9d2693798b12dc0c1cd0337ad266a0d"
 
 
 @_strategy(["nix"], "nix profile install (pinned Nix builds)", priority=70)
 def _strategy_nix(env: Dict[str, Any], key: str) -> Optional[List[str]]:
     spec = {
-        "yosys": f"{_NIXPKGS_EDA}#yosys",
-        "openroad": f"{_NIXPKGS_EDA}#openroad",
-        "klayout": f"{_NIXPKGS_EDA}#klayout",
-        "verilator": f"{_NIXPKGS_EDA}#verilator",
-        "iverilog": f"{_NIXPKGS_EDA}#iverilog",
-        "magic": f"{_NIXPKGS_EDA}#magic-vlsi",
-        "netgen": f"{_NIX_EDA}#netgen",
-        "graphviz": f"{_NIXPKGS_EDA}#graphviz",
-        "gtkwave": f"{_NIXPKGS_EDA}#gtkwave",
+        "yosys": f"{_LIBRELANE_FLAKE}#default",
+        "openroad": f"{_LIBRELANE_FLAKE}#openroad",
+        "klayout": f"{_LIBRELANE_FLAKE}#default",
+        "verilator": f"{_LIBRELANE_FLAKE}#default",
+        "iverilog": f"{_LIBRELANE_FLAKE}#default",
+        "magic": f"{_LIBRELANE_FLAKE}#default",
+        "netgen": f"{_LIBRELANE_FLAKE}#default",
+        "graphviz": "nixpkgs#graphviz",
+        "gtkwave": "nixpkgs#gtkwave",
     }.get(key)
     if not spec:
         return None

@@ -21,4 +21,5 @@ follows = "nixpkgs=nixpkgs_eda"
 [pins.librelane]
 repo = "github:librelane/librelane"
 rev = "1e4f4d5bf9d2693798b12dc0c1cd0337ad266a0d"
-follows = "nix-eda=nix-eda"
+# Keep LibreLane's own nix-eda lock. Following a different nix-eda changes
+# every tool hash, so the FOSSi cache misses and Nix compiles the tools.
