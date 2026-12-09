@@ -57,7 +57,10 @@ def _view(state: Dict[str, Any], design_dir: Optional[str]) -> Dict[str, Any]:
         else:
             view["layout_doc"] = state.get("layout_doc") or layoutedit.blank(state.get("top") or "chip")
     view["providers"] = [
-        {"id": p["id"], "label": p["label"], "models": p.get("models") or [], "note": p.get("note") or "", "key_optional": bool(p.get("key_optional"))}
+        {"id": p["id"], "label": p["label"], "models": p.get("models") or [],
+         "efforts": p.get("efforts") or [], "speeds": p.get("speeds") or [],
+         "context_max": int(p.get("context_max") or 200000),
+         "note": p.get("note") or "", "key_optional": bool(p.get("key_optional"))}
         for p in mcp.PROVIDERS
     ]
     view["skills"] = [{"id": s["id"], "title": s["title"]} for s in mcp.list_skills()]
@@ -94,6 +97,13 @@ def _connect(state: Dict[str, Any], body: Dict[str, Any], design_dir: Optional[s
     info = mcp.connect(str(body.get("provider") or ""), str(body.get("api_key") or ""), str(body.get("base") or ""))
     state["provider"] = info["provider"]
     state["model"] = str(body.get("model") or (info["models"][0] if info["models"] else ""))
+    spec = mcp.provider_by_id(str(body.get("provider") or ""))
+    efforts = [e["id"] for e in spec.get("efforts") or []]
+    speeds = [s["id"] for s in spec.get("speeds") or []]
+    effort = str(body.get("effort") or (efforts[0] if efforts else ""))
+    speed_tier = str(body.get("speed_tier") or (speeds[0] if speeds else ""))
+    state["effort"] = effort if effort in efforts else (efforts[0] if efforts else "")
+    state["speed_tier"] = speed_tier if speed_tier in speeds else (speeds[0] if speeds else "")
     known = {s["id"] for s in mcp.list_skills()}
     chosen = body.get("skills")
     skills = [str(s) for s in chosen if str(s) in known] if isinstance(chosen, list) else list(info["skills"])
@@ -141,14 +151,24 @@ def _chat(state: Dict[str, Any], body: Dict[str, Any], design_dir: Optional[str]
         raise ValueError("Ask a question first.")
     root = _need(design_dir)
     model = str(body.get("model") or state.get("model") or "")
+    spec = mcp.provider_by_id(state["provider"])
+    efforts = [e["id"] for e in spec.get("efforts") or []]
+    speeds = [s["id"] for s in spec.get("speeds") or []]
+    effort = str(body.get("effort") or state.get("effort") or "")
+    if efforts and effort not in efforts:
+        effort = efforts[0]
+    speed_tier = str(body.get("speed_tier") or state.get("speed_tier") or "")
+    if speeds and speed_tier not in speeds:
+        speed_tier = speeds[0]
     speed = str(body.get("speed") or state.get("speed") or "default")
     if speed not in _SPEED:
         speed = "default"
+    cap = int(spec.get("context_max") or 200000)
     try:
-        context = int(body.get("context") or state.get("context") or 32000)
+        context = int(body.get("context") or state.get("context") or min(256000, cap))
     except (TypeError, ValueError):
-        context = 32000
-    context = min(200000, max(2000, context))
+        context = min(256000, cap)
+    context = min(cap, max(2000, context))
     skills = body.get("skills") if isinstance(body.get("skills"), list) else state["mcp"].get("skills") or []
     uploads = []
     folder = root / ".gui-mcp-uploads"
@@ -164,8 +184,13 @@ def _chat(state: Dict[str, Any], body: Dict[str, Any], design_dir: Optional[str]
         + _skill_text([str(s) for s in skills])
     )
     user = (prompt + "\n" + "".join(uploads))[:context]
-    text = mcp.complete(state["provider"], model, system[:context], user, _SPEED[speed])
+    text = mcp.complete(
+        state["provider"], model, system[:context], user, _SPEED[speed],
+        effort=effort, fast=(speed_tier == "fast"),
+    )
     state["model"] = model
+    state["effort"] = effort
+    state["speed_tier"] = speed_tier
     state["speed"] = speed
     state["context"] = context
     state["last_reply"] = text

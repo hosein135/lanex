@@ -96,12 +96,46 @@ function pdkBody() {
     <p id="jy-pdk-msg" class="muted"></p>`;
 }
 
+function providerById(id) {
+  return (view.providers || []).find((p) => p.id === id) || null;
+}
+
+function choiceOptions(items, selected) {
+  const ids = (items || []).map((x) => x.id);
+  const current = ids.includes(selected) ? selected : ids[0];
+  return (items || []).map((x) => `<option value="${esc(x.id)}" ${x.id === current ? "selected" : ""}>${esc(x.label)}</option>`).join("");
+}
+
+function abilityFields(providerId) {
+  const p = providerById(providerId) || {};
+  const cap = p.context_max || 200000;
+  const ctx = Math.min(cap, Math.max(2000, Number(view.context) || Math.min(256000, cap)));
+  const effort = (p.efforts || []).length
+    ? `<label>Effort <select id="jy-effort">${choiceOptions(p.efforts, view.effort || "xhigh")}</select></label>`
+    : "";
+  const tier = (p.speeds || []).length
+    ? `<label>Speed <select id="jy-tier">${choiceOptions(p.speeds, view.speed_tier || "fast")}</select></label>`
+    : `<label>Speed <select id="jy-speed"><option>fast</option><option selected>default</option><option>thorough</option></select></label>`;
+  return effort + tier +
+    `<label>Context <input id="jy-ctx" type="number" min="2000" max="${cap}" value="${esc(ctx)}"></label>`;
+}
+function modelOptions(providerId, selected) {
+  const models = (providerById(providerId) || {}).models || [];
+  const current = models.includes(selected) ? selected : models[0];
+  return models.map((m) => `<option value="${esc(m)}" ${m === current ? "selected" : ""}>${esc(m)}</option>`).join("");
+}
+
 function mcpBody() {
   const providers = view.providers || [];
+  const chosen = providers.some((p) => p.id === view.provider) ? view.provider : (providers[0] && providers[0].id);
   const skills = (view.skills || []).map((s) => `<label><input type="checkbox" class="jy-skill" value="${esc(s.id)}" checked> ${esc(s.title)}</label>`).join("");
+  const note = (providerById(chosen) || {}).note || "";
   return `<h2>AI provider</h2>
     <p>LanEx speaks MCP ${esc(view.protocol && view.protocol.label)} (${esc(view.protocol && view.protocol.version)}): tools, file upload, and skills.</p>
-    <label>Provider <select id="jy-provider">${providers.map((p) => `<option value="${esc(p.id)}">${esc(p.label)}</option>`).join("")}</select></label>
+    <label>Provider <select id="jy-provider">${providers.map((p) => `<option value="${esc(p.id)}" ${p.id === chosen ? "selected" : ""}>${esc(p.label)}</option>`).join("")}</select></label>
+    <label>Model <select id="jy-model">${modelOptions(chosen, view.model)}</select></label>
+    <div id="jy-ability">${abilityFields(chosen)}</div>
+    <p id="jy-provider-note" class="muted">${esc(note)}</p>
     <label>Base URL <input id="jy-base" placeholder="leave blank for the default"></label>
     <label>API key <input id="jy-key" type="password" autocomplete="off"></label>
     <div class="jy-skills">${skills}</div>
@@ -110,13 +144,11 @@ function mcpBody() {
 }
 
 function chatBody() {
-  const models = ((view.providers || []).find((p) => p.id === view.provider) || {}).models || [];
   const symbols = (view.symbols || []).map((s) => `<figure>${s.svg}<figcaption>${esc(s.module)} · ${esc(s.hint)}</figcaption></figure>`).join("");
   return `<h2>Ask for Verilog</h2>
     <p>The reply is saved as Verilog only. Symbols and a testbench are written for each module.</p>
-    <label>Model <select id="jy-model">${models.map((m) => `<option ${m === view.model ? "selected" : ""}>${esc(m)}</option>`).join("")}</select></label>
-    <label>Speed <select id="jy-speed"><option>fast</option><option selected>default</option><option>thorough</option></select></label>
-    <label>Context <input id="jy-ctx" type="number" min="2000" max="200000" value="${esc(view.context || 32000)}"></label>
+    <label>Model <select id="jy-model">${modelOptions(view.provider, view.model)}</select></label>
+    ${abilityFields(view.provider)}
     <textarea id="jy-prompt" rows="5" placeholder="A hierarchical FIFO with a counter and a full flag"></textarea>
     <button type="button" class="btn btn-primary" id="jy-ask">Ask</button>
     <button type="button" class="btn" id="jy-savev">Save Verilog</button>
@@ -213,6 +245,15 @@ function wire(host) {
     catch (ex) { toast.show(ex.message, "error"); }
   }));
   if (level === 1) fillPdks();
+  const providerSel = host.querySelector("#jy-provider");
+  if (providerSel) providerSel.addEventListener("change", () => {
+    const modelSel = host.querySelector("#jy-model");
+    const ability = host.querySelector("#jy-ability");
+    const note = host.querySelector("#jy-provider-note");
+    if (modelSel) modelSel.innerHTML = modelOptions(providerSel.value, "");
+    if (ability) ability.innerHTML = abilityFields(providerSel.value);
+    if (note) note.textContent = (providerById(providerSel.value) || {}).note || "";
+  });
   on("jy-pdk-go", async () => {
     const pdk = val("jy-pdk");
     const scl = val("jy-scl");
@@ -225,6 +266,7 @@ function wire(host) {
   on("jy-connect", async () => {
     const skills = [...host.querySelectorAll(".jy-skill:checked")].map((n) => n.value);
     const provider = val("jy-provider");
+    const model = val("jy-model");
     const api_key = val("jy-key");
     const base = val("jy-base");
     const file = host.querySelector("#jy-file");
@@ -232,13 +274,17 @@ function wire(host) {
     let upload = null;
     if (picked) upload = { filename: picked.name, text: await picked.text() };
     try {
-      await call("connect", { provider, api_key, base, skills });
+      await call("connect", { provider, model, effort: val("jy-effort"), speed_tier: val("jy-tier"), api_key, base, skills });
       if (upload) await call("upload", upload);
     } catch (ex) { toast.show(ex.message, "error"); }
   });
   on("jy-ask", async () => {
     try {
-      await call("chat", { prompt: val("jy-prompt"), model: val("jy-model"), speed: val("jy-speed"), context: +val("jy-ctx") }, 130000);
+      await call("chat", {
+        prompt: val("jy-prompt"), model: val("jy-model"),
+        effort: val("jy-effort"), speed_tier: val("jy-tier"),
+        speed: val("jy-speed"), context: +val("jy-ctx"),
+      }, 180000);
     } catch (ex) { toast.show(ex.message, "error"); }
   });
   on("jy-savev", async () => {

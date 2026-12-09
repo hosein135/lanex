@@ -19,11 +19,28 @@ PROTOCOL = "2025-11-25"
 VERSION_LABEL = "v2"
 
 PROVIDERS = (
-    {"id": "cursor", "label": "Cursor", "kind": "openai", "base": "https://api.openai.com/v1", "models": ["gpt-4.1", "gpt-4.1-mini"],
-     "note": "Use a Cursor or OpenAI-compatible endpoint. Set the base URL if it is not the OpenAI default."},
+    {
+        "id": "cursor",
+        "label": "Cursor (Grok)",
+        "kind": "openai",
+        "base": "https://api.x.ai/v1",
+        "models": ["grok-4.7"],
+        "efforts": [
+            {"id": "xhigh", "label": "Extra high"},
+            {"id": "high", "label": "High"},
+            {"id": "medium", "label": "Medium"},
+            {"id": "low", "label": "Low"},
+        ],
+        "speeds": [
+            {"id": "fast", "label": "Fast"},
+            {"id": "standard", "label": "Standard"},
+        ],
+        "context_max": 500000,
+        "note": "Grok 4.7. Extra high is the deepest effort. Fast is the quicker serving tier (Cursor and Grok Build). Context is 500k. Tools, file upload, and skills stay on.",
+    },
     {"id": "openai", "label": "OpenAI", "kind": "openai", "base": "https://api.openai.com/v1", "models": ["gpt-4.1", "gpt-4.1-mini"]},
     {"id": "anthropic", "label": "Anthropic", "kind": "anthropic", "base": "https://api.anthropic.com", "models": ["claude-sonnet-4-5", "claude-3-5-haiku-latest"]},
-    {"id": "openrouter", "label": "OpenRouter", "kind": "openai", "base": "https://openrouter.ai/api/v1", "models": ["openai/gpt-4.1-mini"]},
+    {"id": "openrouter", "label": "OpenRouter", "kind": "openai", "base": "https://openrouter.ai/api/v1", "models": ["x-ai/grok-4-fast", "openai/gpt-4.1-mini"]},
     {"id": "ollama", "label": "Ollama (local)", "kind": "openai", "base": "http://127.0.0.1:11434/v1", "models": ["qwen2.5-coder"], "key_optional": True},
     {"id": "mcp", "label": "Custom MCP HTTP endpoint", "kind": "mcp", "base": "", "models": ["server-default"]},
 )
@@ -145,7 +162,7 @@ def _mcp_initialize(endpoint: str, api_key: str) -> Dict[str, Any]:
     return result
 
 
-def complete(provider: str, model: str, system: str, user: str, temperature: float) -> str:
+def complete(provider: str, model: str, system: str, user: str, temperature: float, effort: str = "", fast: bool = False) -> str:
     spec = provider_by_id(provider)
     stored = _read_secrets().get(provider) or {}
     key = stored.get("api_key") or ""
@@ -154,23 +171,19 @@ def complete(provider: str, model: str, system: str, user: str, temperature: flo
         return _anthropic(base, key, model, system, user, temperature)
     if spec["kind"] == "mcp":
         return _mcp_sample(base, key, model, system, user)
-    return _openai(base, key, model or (spec.get("models") or ["gpt-4.1-mini"])[0], system, user, temperature)
+    return _openai(
+        base, key, model or (spec.get("models") or [""])[0], system, user, temperature,
+        effort=effort, fast=fast,
+    )
 
 
-def _openai(base: str, key: str, model: str, system: str, user: str, temperature: float) -> str:
-    if not base:
-        raise ValueError("This provider has no API base URL.")
-    payload = {
-        "model": model,
-        "temperature": temperature,
-        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-    }
+def _post_openai(base: str, key: str, payload: Dict[str, Any]) -> str:
     headers = {"Content-Type": "application/json"}
     if key:
         headers["Authorization"] = f"Bearer {key}"
     req = urllib.request.Request(base + "/chat/completions", data=json.dumps(payload).encode(), headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=120) as resp:
+        with urllib.request.urlopen(req, timeout=180) as resp:
             body = json.loads(resp.read().decode())
     except urllib.error.HTTPError as ex:
         detail = ex.read().decode(errors="replace")[:500]
@@ -181,6 +194,29 @@ def _openai(base: str, key: str, model: str, system: str, user: str, temperature
         return body["choices"][0]["message"]["content"]
     except (KeyError, IndexError, TypeError) as ex:
         raise ValueError("The model API reply had no message text.") from ex
+
+
+def _openai(base: str, key: str, model: str, system: str, user: str, temperature: float, effort: str = "", fast: bool = False) -> str:
+    if not base:
+        raise ValueError("This provider has no API base URL.")
+    payload: Dict[str, Any] = {
+        "model": model,
+        "temperature": temperature,
+        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+    }
+    if effort:
+        payload["reasoning_effort"] = effort
+    if fast:
+        payload["speed"] = "fast"
+    try:
+        return _post_openai(base, key, payload)
+    except ValueError as ex:
+        # The public xAI API takes reasoning_effort. Fast is a Cursor / Grok Build
+        # tier; if this endpoint rejects that field, keep the effort and retry.
+        if fast and payload.get("speed") == "fast" and "returned 400" in str(ex):
+            payload.pop("speed", None)
+            return _post_openai(base, key, payload)
+        raise
 
 
 def _anthropic(base: str, key: str, model: str, system: str, user: str, temperature: float) -> str:
