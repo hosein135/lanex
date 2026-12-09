@@ -129,8 +129,9 @@ function connectionLine() {
   const p = providerById(view.provider);
   if (!view.mcp || !view.mcp.connected || !p) return "Not connected. Open AI provider and connect a Cursor API key.";
   const effort = ((p.efforts || []).find((e) => e.id === view.effort) || {}).label || "";
-  const tier = ((p.speeds || []).find((e) => e.id === view.speed_tier) || {}).label || "";
-  return [p.label, view.model, effort, tier].filter(Boolean).join(" · ");
+  const tier = ((p.speeds || []).find((e) => e.id === view.speed_tier) || {}).label || view.speed || "";
+  const ctx = view.context ? `${view.context} tokens` : "";
+  return [p.label, view.model, effort, tier, ctx].filter(Boolean).join(" · ");
 }
 
 function mcpBody() {
@@ -153,11 +154,9 @@ function mcpBody() {
 
 function chatBody() {
   const symbols = (view.symbols || []).map((s) => `<figure>${s.svg}<figcaption>${esc(s.module)} · ${esc(s.hint)}</figcaption></figure>`).join("");
-    return `<h2>Ask for Verilog</h2>
+  return `<h2>Ask for Verilog</h2>
     <p>The reply is saved as Verilog only. Symbols and a testbench are written for each module.</p>
     <p class="muted">${connectionLine()}</p>
-    <label>Model <select id="jy-model">${modelOptions(view.provider, view.model)}</select></label>
-    <div id="jy-ability">${abilityFields(view.provider)}</div>
     <textarea id="jy-prompt" rows="5" placeholder="A hierarchical FIFO with a counter and a full flag"></textarea>
     <button type="button" class="btn btn-primary" id="jy-ask">Ask</button>
     <button type="button" class="btn" id="jy-savev">Save Verilog</button>
@@ -283,18 +282,17 @@ function wire(host) {
     let upload = null;
     if (picked) upload = { filename: picked.name, text: await picked.text() };
     try {
-      await call("connect", { provider, model, effort: val("jy-effort"), speed_tier: val("jy-tier"), api_key, base, skills });
+      await call("connect", {
+        provider, model, effort: val("jy-effort"), speed_tier: val("jy-tier"),
+        speed: val("jy-speed"), context: +val("jy-ctx") || 0, api_key, base, skills,
+      });
       toast.show(provider === "cursor" ? "Connected to Cursor." : "Provider connected.", "success");
       if (upload) await call("upload", upload);
     } catch (ex) { toast.show(ex.message, "error"); }
   });
   on("jy-ask", async () => {
     try {
-      await call("chat", {
-        prompt: val("jy-prompt"), model: val("jy-model"),
-        effort: val("jy-effort"), speed_tier: val("jy-tier"),
-        speed: val("jy-speed"), context: +val("jy-ctx"),
-      }, 180000);
+      await call("chat", { prompt: val("jy-prompt") }, 180000);
     } catch (ex) { toast.show(ex.message, "error"); }
   });
   on("jy-savev", async () => {

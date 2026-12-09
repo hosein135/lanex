@@ -159,7 +159,7 @@ def test_cursor_key_connects_to_cursor_not_xai(tmp_path: Path, monkeypatch):
     info = mcp.connect("cursor", "crsr_examplekey", "https://api.x.ai/v1")
     assert info["base"] == "https://api.cursor.com"
     assert seen["url"] == "https://api.cursor.com/v1/models"
-    assert seen["auth"].startswith("Basic ")
+    assert seen["auth"].startswith("Bearer ")
     saved = json.loads((tmp_path / "secrets.json").read_text(encoding="utf-8"))
     assert saved["cursor"]["base"] == "https://api.cursor.com"
     assert "x.ai" not in saved["cursor"]["base"]
@@ -173,3 +173,54 @@ def test_cursor_key_connects_to_cursor_not_xai(tmp_path: Path, monkeypatch):
     assert {"id": "fast", "value": "true"} in params
     assert {"id": "effort", "value": "xhigh"} in params
     assert mcp._redact_key("rejected crsr_examplekey") == "rejected crsr_…"
+
+
+def test_cursor_403_names_the_reason(tmp_path: Path, monkeypatch):
+    import io
+    from email.message import Message
+
+    from lanex.controller.journey import mcp
+
+    monkeypatch.setattr(mcp, "secrets_path", lambda: tmp_path / "secrets.json")
+
+    def urlopen(req, timeout=0):
+        body = b'{"error":{"code":"plan_required","message":"Your account is on the free plan."}}'
+        raise mcp.urllib.error.HTTPError(req.full_url, 403, "Forbidden", Message(), io.BytesIO(body))
+
+    monkeypatch.setattr(mcp.urllib.request, "urlopen", urlopen)
+    with pytest.raises(mcp.CursorError) as caught:
+        mcp.connect("cursor", "crsr_examplekey", "")
+    text = str(caught.value)
+    assert "free plan" in text
+    assert "rejected this API key" not in text
+
+
+def test_cursor_connects_when_model_list_is_forbidden(tmp_path: Path, monkeypatch):
+    import io
+    from email.message import Message
+
+    from lanex.controller.journey import mcp
+
+    monkeypatch.setattr(mcp, "secrets_path", lambda: tmp_path / "secrets.json")
+
+    class Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return b'{"apiKeyName":"lanex"}'
+
+    def urlopen(req, timeout=0):
+        if req.full_url.endswith("/v1/me"):
+            return Resp()
+        body = b'{"error":{"code":"permission_required","message":"Missing models permission."}}'
+        raise mcp.urllib.error.HTTPError(req.full_url, 403, "Forbidden", Message(), io.BytesIO(body))
+
+    monkeypatch.setattr(mcp.urllib.request, "urlopen", urlopen)
+    info = mcp.connect("cursor", "crsr_examplekey", "")
+    assert info["connected"] is True
+    assert info["base"] == "https://api.cursor.com"
+    assert "grok-4.7" in info["models"]

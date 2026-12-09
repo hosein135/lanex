@@ -153,40 +153,82 @@ def _redact_key(text: str) -> str:
     return re.sub(r"crsr_[A-Za-z0-9]+", "crsr_…", text or "")
 
 
+class CursorError(ValueError):
+    """Cursor answered, and the call did not succeed. ``status`` is the HTTP code."""
+
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+def _cursor_failure(status: int, detail: str) -> CursorError:
+    """403 means the key was accepted and the call was refused. Say why."""
+    message, code = _cursor_error_parts(detail)
+    if status == 401:
+        return CursorError(status, "Cursor does not recognize this API key. Create a new one under Dashboard → API Keys.")
+    if status == 403:
+        why = message or "this account cannot call the Cloud Agents API"
+        if code == "plan_required" or "free plan" in why.lower():
+            return CursorError(status, "Cursor accepted this key, but the account needs a plan that includes Cloud Agents. " + why)
+        if code in {"feature_unavailable", "permission_required"} or "permission" in why.lower() or "enterprise" in why.lower():
+            return CursorError(
+                status,
+                "Cursor accepted this key, but the key is not allowed to call the Cloud Agents API. "
+                "Create a user key under Dashboard → API Keys with Cloud Agents access. " + why,
+            )
+        return CursorError(status, f"Cursor accepted this key and refused the call ({code or status}): {why}")
+    return CursorError(status, f"Cursor returned {status}: {message or detail or 'no details'}")
+
+
+def _cursor_error_parts(detail: str) -> tuple:
+    text = (detail or "").strip()
+    try:
+        body = json.loads(text) if text else {}
+    except json.JSONDecodeError:
+        return text[:300], ""
+    if not isinstance(body, dict):
+        return text[:300], ""
+    err = body.get("error")
+    if isinstance(err, dict):
+        return str(err.get("message") or ""), str(err.get("code") or "")
+    if isinstance(err, str) and body.get("message"):
+        return str(body.get("message") or ""), err
+    if body.get("message"):
+        return str(body.get("message") or ""), str(body.get("code") or "")
+    if isinstance(err, str):
+        return err, ""
+    return text[:300], ""
+
+
 def _cursor_request(method: str, path: str, api_key: str, payload: Dict[str, Any] | None = None, timeout: float = 60) -> Any:
-    """Call api.cursor.com. Cursor keys authenticate as Basic user ``key:`` or Bearer."""
+    """Call api.cursor.com. Bearer is the Cloud Agents form. Basic ``key:`` is the fallback."""
     url = "https://api.cursor.com" + path
-    body = None if payload is None else json.dumps(payload).encode()
-    last_error: ValueError | None = None
-    for scheme in ("basic", "bearer"):
+    data = None if payload is None else json.dumps(payload).encode()
+    last_error: CursorError | None = None
+    for scheme in ("bearer", "basic"):
         headers = {"Accept": "application/json", "User-Agent": "LanEx"}
         if scheme == "basic":
             token = base64.b64encode(f"{api_key.strip()}:".encode()).decode()
             headers["Authorization"] = f"Basic {token}"
         else:
             headers["Authorization"] = f"Bearer {api_key.strip()}"
-        if body is not None:
+        if data is not None:
             headers["Content-Type"] = "application/json"
-        req = urllib.request.Request(url, data=body, headers=headers, method=method)
+        req = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 raw = resp.read().decode()
                 return json.loads(raw) if raw else {}
         except urllib.error.HTTPError as ex:
-            detail = ex.read().decode(errors="replace")[:500]
-            detail = _redact_key(detail)
-            if ex.code in (401, 403) and scheme == "basic":
-                last_error = ValueError("Cursor rejected this API key.")
+            detail = _redact_key(ex.read().decode(errors="replace")[:500])
+            # 401 can be the other auth scheme. 403 means this key was accepted.
+            if ex.code == 401 and scheme == "bearer":
+                last_error = _cursor_failure(ex.code, detail)
                 continue
-            if ex.code in (401, 403):
-                raise ValueError(
-                    "Cursor rejected this API key. Use a key from Cursor Settings → API Keys. "
-                    f"({ex.code})"
-                ) from ex
-            raise ValueError(f"Cursor returned {ex.code}: {detail}") from ex
+            raise _cursor_failure(ex.code, detail) from ex
         except urllib.error.URLError as ex:
-            raise ValueError(f"Could not reach {url}: {ex.reason}") from ex
-    raise last_error or ValueError("Cursor rejected this API key.")
+            raise CursorError(0, f"Could not reach {url}: {ex.reason}") from ex
+    raise last_error or CursorError(401, "Cursor does not recognize this API key.")
 
 
 def _cursor_models(api_key: str) -> List[Dict[str, Any]]:
@@ -287,16 +329,18 @@ def connect(provider: str, api_key: str, base: str = "") -> Dict[str, Any]:
                 f"(missing: {', '.join(missing + ([] if skills else ['skills']))})."
             )
     elif provider == "cursor" and _is_cursor_key(key):
-        items = _cursor_models(key)
-        picked = _cursor_grok(items)
-        if picked is None:
-            shown = ", ".join(str(item.get("id")) for item in items[:8]) or "none"
-            raise ValueError(
-                "The key reached Cursor, but Grok 4.7 is not on this account. "
-                f"Models returned: {shown}."
-            )
+        # /v1/me checks the key. The model list is optional: a 403 there is a
+        # permission limit, not a bad key, and Grok 4.7 stays selectable.
+        _cursor_request("GET", "/v1/me", key, timeout=30)
+        try:
+            items = _cursor_models(key)
+        except CursorError as ex:
+            if ex.status != 403:
+                raise
+            items = []
+        picked = _cursor_grok(items) if items else None
         endpoint = "https://api.cursor.com"
-        live_models = [str(picked.get("id"))]
+        live_models = [str(picked.get("id"))] if picked else list(spec.get("models") or ["grok-4.7"])
     elif spec["kind"] == "openai" and provider == "cursor":
         live_models = probe_models(endpoint, key)
         wanted = list(spec.get("models") or [])

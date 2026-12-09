@@ -104,6 +104,14 @@ def _connect(state: Dict[str, Any], body: Dict[str, Any], design_dir: Optional[s
     speed_tier = str(body.get("speed_tier") or (speeds[0] if speeds else ""))
     state["effort"] = effort if effort in efforts else (efforts[0] if efforts else "")
     state["speed_tier"] = speed_tier if speed_tier in speeds else (speeds[0] if speeds else "")
+    speed = str(body.get("speed") or state.get("speed") or "default")
+    state["speed"] = speed if speed in _SPEED else "default"
+    cap = int(spec.get("context_max") or 200000)
+    try:
+        context = int(body.get("context") or state.get("context") or min(256000, cap))
+    except (TypeError, ValueError):
+        context = min(256000, cap)
+    state["context"] = min(cap, max(2000, context))
     known = {s["id"] for s in mcp.list_skills()}
     chosen = body.get("skills")
     skills = [str(s) for s in chosen if str(s) in known] if isinstance(chosen, list) else list(info["skills"])
