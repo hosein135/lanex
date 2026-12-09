@@ -272,6 +272,38 @@ def test_gemini_connects_with_an_ai_studio_key(tmp_path: Path, monkeypatch):
     assert "hidden" not in mcp._gemini_text(reply)
 
 
+def test_gemini_auth_key_stays_out_of_the_url(tmp_path: Path, monkeypatch):
+    from lanex.controller.journey import mcp
+
+    monkeypatch.setattr(mcp, "secrets_path", lambda: tmp_path / "secrets.json")
+    seen = {}
+
+    class Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps({"models": [{
+                "name": "models/gemini-2.5-flash",
+                "supportedGenerationMethods": ["generateContent"],
+            }]}).encode()
+
+    def urlopen(req, timeout=0):
+        seen["url"] = req.full_url
+        seen["header"] = req.get_header("X-goog-api-key")
+        return Resp()
+
+    monkeypatch.setattr(mcp.urllib.request, "urlopen", urlopen)
+    info = mcp.connect("gemini", "AQ.examplekey", "")
+    assert info["connected"] is True
+    assert "key=" not in seen["url"]
+    assert "AQ.examplekey" not in seen["url"]
+    assert seen["header"] == "AQ.examplekey"
+
+
 def test_gemini_html_403_is_not_shown_as_a_web_page(tmp_path: Path, monkeypatch):
     import io
     from email.message import Message
@@ -288,6 +320,6 @@ def test_gemini_html_403_is_not_shown_as_a_web_page(tmp_path: Path, monkeypatch)
     with pytest.raises(ValueError) as caught:
         mcp.connect("gemini", "AIzaexamplekey", "")
     text = str(caught.value)
-    assert "Google blocked this call" in text
+    assert "block page" in text
     assert "<html" not in text
     assert "AIzaexamplekey" not in text

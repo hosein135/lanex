@@ -54,7 +54,7 @@ PROVIDERS = (
             {"id": "low", "label": "Low"},
         ],
         "context_max": 1048576,
-        "note": "Paste a Gemini API key from Google AI Studio. Leave the base URL blank. High, medium, and low set the thinking level on Gemini 3. Gemini 2.5 uses a thinking budget.",
+        "note": "Paste a Gemini API key from Google AI Studio. A key that starts with AQ. is an auth key and is sent only in the x-goog-api-key header. Leave the base URL blank. High, medium, and low set the thinking level on Gemini 3. Gemini 2.5 uses a thinking budget.",
     },
     {"id": "openai", "label": "OpenAI", "kind": "openai", "base": "https://api.openai.com/v1", "models": ["gpt-4.1", "gpt-4.1-mini"]},
     {"id": "anthropic", "label": "Anthropic", "kind": "anthropic", "base": "https://api.anthropic.com", "models": ["claude-sonnet-4-5", "claude-3-5-haiku-latest"]},
@@ -584,12 +584,20 @@ def _gemini_root(base: str) -> str:
     return root
 
 
+def _is_gemini_auth_key(key: str) -> bool:
+    """AI Studio auth keys start with ``AQ.``. Google rejects those in ``?key=``."""
+    return (key or "").strip().startswith("AQ.")
+
+
 def _redact_gemini(text: str) -> str:
-    return re.sub(r"AIza[0-9A-Za-z_\-]+", "AIza…", text or "")
+    text = re.sub(r"AIza[0-9A-Za-z_\-]+", "AIza…", text or "")
+    return re.sub(r"AQ\.[0-9A-Za-z_\-]+", "AQ.…", text)
 
 
 def _gemini_url(url: str, key: str) -> str:
-    """Google's own curl examples pass the key as ``?key=``. A header alone is dropped by some networks, and Google then returns its HTML 403 page."""
+    """Standard ``AIza`` keys may travel as ``?key=``. Auth keys must not."""
+    if _is_gemini_auth_key(key):
+        return url
     parts = urllib.parse.urlsplit(url)
     query = [(name, value) for name, value in urllib.parse.parse_qsl(parts.query, keep_blank_values=True) if name != "key"]
     query.append(("key", key.strip()))
@@ -597,9 +605,10 @@ def _gemini_url(url: str, key: str) -> str:
 
 
 def _gemini_json(method: str, url: str, key: str, payload: Dict[str, Any] | None = None, timeout: float = 60) -> Any:
+    key = key.strip()
     headers = {
         "Accept": "application/json",
-        "x-goog-api-key": key.strip(),
+        "x-goog-api-key": key,
         "User-Agent": "LanEx",
     }
     data = None
@@ -615,9 +624,8 @@ def _gemini_json(method: str, url: str, key: str, payload: Dict[str, Any] | None
         detail = _redact_gemini(ex.read().decode(errors="replace")[:500])
         if "<html" in detail.lower() or detail.lstrip().lower().startswith("<!doctype"):
             raise ValueError(
-                "Google blocked this call before it reached Gemini. "
-                "In AI Studio, use a key with no website or app restriction. "
-                "The Gemini API also has to be available from this machine's network."
+                "Google returned its block page instead of a Gemini response. "
+                "Create the key in Google AI Studio and restrict it to the Gemini API."
             ) from ex
         message, _code = _cursor_error_parts(detail)
         if ex.code in (400, 401, 403) and "api key" in (message or detail).lower():
