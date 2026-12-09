@@ -15,5 +15,22 @@ if [ "$ver" != "$PIN" ]; then
   echo "Other versions are refused so the flake pins stay stable."
   exit 1
 fi
-exec nix --accept-flake-config develop --no-update-lock-file --command \
+# Same as LibreLane run.sh enable_flakes: flakes stay off in nix.conf, so this
+# process turns them on. The flag is required before Nix will read flake.nix.
+export NIX_PATH=""
+export NIX_CONFIG="${NIX_CONFIG:-}
+experimental-features = nix-command flakes
+substituters = https://cache.nixos.org https://nix-cache.fossi-foundation.org
+trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY= nix-cache.fossi-foundation.org:3+K59iFwXqKsL7BNu6Guy0v+uTlwsxYQxjspXzqLYQs=
+tarball-ttl = 31536000
+warn-dirty = false
+"
+nix_cmd() {
+  nix --extra-experimental-features "nix-command flakes" --accept-flake-config "$@"
+}
+if [ ! -f flake.lock ]; then
+  echo "Writing flake.lock from the pinned inputs."
+  nix_cmd flake lock
+fi
+exec nix_cmd develop --no-update-lock-file --command \
   env LANEX_NIX=1 python3 -m lanex "$@"
