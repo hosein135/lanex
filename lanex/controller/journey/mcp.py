@@ -54,7 +54,7 @@ PROVIDERS = (
             {"id": "low", "label": "Low"},
         ],
         "context_max": 1048576,
-        "note": "Paste a Gemini API key from Google AI Studio. A key that starts with AQ. is an auth key and is sent only in the x-goog-api-key header. Leave the base URL blank. High, medium, and low set the thinking level on Gemini 3. Gemini 2.5 uses a thinking budget.",
+        "note": "Paste a Gemini API key from Google AI Studio. A key that starts with AQ. is an auth key: LanEx sends it to the Gemini OpenAI-compatible endpoint. Leave the base URL blank. High, medium, and low set how hard the model thinks.",
     },
     {"id": "openai", "label": "OpenAI", "kind": "openai", "base": "https://api.openai.com/v1", "models": ["gpt-4.1", "gpt-4.1-mini"]},
     {"id": "anthropic", "label": "Anthropic", "kind": "anthropic", "base": "https://api.anthropic.com", "models": ["claude-sonnet-4-5", "claude-3-5-haiku-latest"]},
@@ -584,9 +584,13 @@ def _gemini_root(base: str) -> str:
     return root
 
 
+def _clean_gemini_key(key: str) -> str:
+    return (key or "").strip().strip('"').strip("'").strip()
+
+
 def _is_gemini_auth_key(key: str) -> bool:
-    """AI Studio auth keys start with ``AQ.``. Google rejects those in ``?key=``."""
-    return (key or "").strip().startswith("AQ.")
+    """AI Studio auth keys start with ``AQ.``. They use the OpenAI-compatible endpoint."""
+    return _clean_gemini_key(key).startswith("AQ.")
 
 
 def _redact_gemini(text: str) -> str:
@@ -605,7 +609,7 @@ def _gemini_url(url: str, key: str) -> str:
 
 
 def _gemini_json(method: str, url: str, key: str, payload: Dict[str, Any] | None = None, timeout: float = 60) -> Any:
-    key = key.strip()
+    key = _clean_gemini_key(key)
     headers = {
         "Accept": "application/json",
         "x-goog-api-key": key,
@@ -628,16 +632,91 @@ def _gemini_json(method: str, url: str, key: str, payload: Dict[str, Any] | None
                 "Create the key in Google AI Studio and restrict it to the Gemini API."
             ) from ex
         message, _code = _cursor_error_parts(detail)
-        if ex.code in (400, 401, 403) and "api key" in (message or detail).lower():
+        if ex.code in (400, 401, 403) and any(word in (message or detail).lower() for word in ("api key", "auth key")):
             raise ValueError("Gemini rejected this API key. Create one at https://aistudio.google.com/apikey.") from ex
         raise ValueError(f"Gemini returned {ex.code}: {message or detail}") from ex
     except urllib.error.URLError as ex:
         raise ValueError(f"Could not reach Gemini: {ex.reason}") from ex
 
 
+def _gemini_bearer_json(method: str, url: str, key: str, payload: Dict[str, Any] | None = None, timeout: float = 60) -> Any:
+    """Auth keys (AQ.) authenticate to Gemini's OpenAI-compatible API as a bearer token."""
+    key = _clean_gemini_key(key)
+    headers = {
+        "Accept": "application/json",
+        "Authorization": f"Bearer {key}",
+        "User-Agent": "LanEx",
+    }
+    data = None
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+        data = json.dumps(payload).encode()
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode()
+            return json.loads(raw) if raw else {}
+    except urllib.error.HTTPError as ex:
+        detail = _redact_gemini(ex.read().decode(errors="replace")[:500])
+        if "<html" in detail.lower() or detail.lstrip().lower().startswith("<!doctype"):
+            raise ValueError(
+                "Google answered with a block page, so this network is not reaching the Gemini API."
+            ) from ex
+        message, _code = _cursor_error_parts(detail)
+        if ex.code in (400, 401, 403) and any(word in (message or detail).lower() for word in ("api key", "auth key")):
+            raise ValueError("Gemini rejected this API key. Create one at https://aistudio.google.com/apikey.") from ex
+        raise ValueError(f"Gemini returned {ex.code}: {message or detail}") from ex
+    except urllib.error.URLError as ex:
+        raise ValueError(f"Could not reach Gemini: {ex.reason}") from ex
+
+
+def _gemini_auth_models(key: str) -> List[str]:
+    body = _gemini_bearer_json("GET", "https://generativelanguage.googleapis.com/v1beta/openai/models", key, timeout=30)
+    rows = body.get("data") if isinstance(body, dict) else None
+    if not isinstance(rows, list):
+        raise ValueError("Gemini answered, but not with a model list.")
+    ids = [str(row.get("id")) for row in rows if isinstance(row, dict) and row.get("id")]
+    if not ids:
+        raise ValueError("The key reached Gemini, but no model was listed.")
+    return ids
+
+
+def _gemini_auth_complete(key: str, model: str, system: str, user: str, temperature: float, effort: str) -> str:
+    model_id = (model or "gemini-2.5-flash").rsplit("/", 1)[-1]
+    payload: Dict[str, Any] = {
+        "model": model_id,
+        "temperature": temperature,
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+    }
+    effort_name = {"high": "high", "medium": "medium", "low": "low"}.get(effort or "")
+    if effort_name:
+        payload["reasoning_effort"] = effort_name
+    url = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+    try:
+        body = _gemini_bearer_json("POST", url, key, payload, timeout=180)
+    except ValueError as ex:
+        if effort_name and "returned 400" in str(ex):
+            payload.pop("reasoning_effort", None)
+            body = _gemini_bearer_json("POST", url, key, payload, timeout=180)
+        else:
+            raise
+    try:
+        text = body["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError):
+        text = ""
+    if not str(text).strip():
+        raise ValueError("Gemini answered, but the reply had no text.")
+    return str(text)
+
+
 def _gemini_models(base: str, key: str) -> List[str]:
-    if not key:
+    if not _clean_gemini_key(key):
         raise ValueError("Enter a Gemini API key from Google AI Studio.")
+    if _is_gemini_auth_key(key):
+        return _gemini_auth_models(key)
     body = _gemini_json("GET", _gemini_root(base) + "/models?pageSize=100", key, timeout=30)
     rows = body.get("models") if isinstance(body, dict) else None
     if not isinstance(rows, list):
@@ -681,8 +760,10 @@ def _gemini_text(body: Dict[str, Any]) -> str:
 
 
 def _gemini(base: str, key: str, model: str, system: str, user: str, temperature: float, effort: str) -> str:
-    if not key:
+    if not _clean_gemini_key(key):
         raise ValueError("Enter a Gemini API key from Google AI Studio.")
+    if _is_gemini_auth_key(key):
+        return _gemini_auth_complete(key, model, system, user, temperature, effort)
     model_id = (model or "gemini-3-flash-preview").rsplit("/", 1)[-1]
     url = _gemini_root(base) + "/models/" + urllib.parse.quote(model_id) + ":generateContent"
     thinking = _gemini_thinking(model_id, effort)

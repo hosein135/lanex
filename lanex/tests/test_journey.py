@@ -286,22 +286,21 @@ def test_gemini_auth_key_stays_out_of_the_url(tmp_path: Path, monkeypatch):
             return False
 
         def read(self):
-            return json.dumps({"models": [{
-                "name": "models/gemini-2.5-flash",
-                "supportedGenerationMethods": ["generateContent"],
-            }]}).encode()
+            return json.dumps({"data": [{"id": "gemini-2.5-flash"}]}).encode()
 
     def urlopen(req, timeout=0):
         seen["url"] = req.full_url
-        seen["header"] = req.get_header("X-goog-api-key")
+        seen["auth"] = req.get_header("Authorization")
+        seen["goog"] = req.get_header("X-goog-api-key")
         return Resp()
 
     monkeypatch.setattr(mcp.urllib.request, "urlopen", urlopen)
     info = mcp.connect("gemini", "AQ.examplekey", "")
     assert info["connected"] is True
-    assert "key=" not in seen["url"]
+    assert seen["url"] == "https://generativelanguage.googleapis.com/v1beta/openai/models"
     assert "AQ.examplekey" not in seen["url"]
-    assert seen["header"] == "AQ.examplekey"
+    assert seen["auth"] == "Bearer AQ.examplekey"
+    assert not seen["goog"]
 
 
 def test_gemini_html_403_is_not_shown_as_a_web_page(tmp_path: Path, monkeypatch):
