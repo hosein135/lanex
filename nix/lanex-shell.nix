@@ -1,6 +1,4 @@
-# The running shell is LibreLane's published devShell (flake.nix re-exports
-# librelane.devShells). That is the build already in the FOSSi cache:
-# Yosys, OpenROAD, OpenSTA, Magic, Netgen, KLayout, Verilator, Icarus,
-# GTKWave, and Graphviz. Do not replace those packages here; a different
-# hash makes Nix compile them.
+# Not used by scripts/run-lanex-nix.sh. The flake shell uses nixpkgs Hydra
+# packages (verilator 5.040, yosys, openroad, magic-vlsi, klayout, iverilog,
+# gtkwave, graphviz). It does not use nix-eda's verilator-5.044 source build.
 { }

@@ -1030,25 +1030,22 @@ def _strategy_scoop(env: Dict[str, Any], key: str) -> Optional[List[str]]:
 
 
 # ---- Strategy: Nix ----
-# The LibreLane flake output is the pre-built toolchain (FOSSi cache).
-# `default` is the Python package whose PATH contains Yosys, OpenROAD,
-# Magic, Netgen, KLayout, Verilator, and Icarus. GTKWave and Graphviz are
-# ordinary nixpkgs packages.
-_LIBRELANE_FLAKE = "github:librelane/librelane/1e4f4d5bf9d2693798b12dc0c1cd0337ad266a0d"
+# nixpkgs Hydra builds. The LibreLane flake's Verilator is 5.044 and is a
+# source build when the FOSSi cache cannot be used.
+_NIXPKGS = "github:NixOS/nixpkgs/ac62194c3917d5f474c1a844b6fd6da2db95077d"
 
 
 @_strategy(["nix"], "nix profile install (pinned Nix builds)", priority=70)
 def _strategy_nix(env: Dict[str, Any], key: str) -> Optional[List[str]]:
     spec = {
-        "yosys": f"{_LIBRELANE_FLAKE}#default",
-        "openroad": f"{_LIBRELANE_FLAKE}#openroad",
-        "klayout": f"{_LIBRELANE_FLAKE}#default",
-        "verilator": f"{_LIBRELANE_FLAKE}#default",
-        "iverilog": f"{_LIBRELANE_FLAKE}#default",
-        "magic": f"{_LIBRELANE_FLAKE}#default",
-        "netgen": f"{_LIBRELANE_FLAKE}#default",
-        "graphviz": "nixpkgs#graphviz",
-        "gtkwave": "nixpkgs#gtkwave",
+        "yosys": f"{_NIXPKGS}#yosys",
+        "openroad": f"{_NIXPKGS}#openroad",
+        "klayout": f"{_NIXPKGS}#klayout",
+        "verilator": f"{_NIXPKGS}#verilator",
+        "iverilog": f"{_NIXPKGS}#iverilog",
+        "magic": f"{_NIXPKGS}#magic-vlsi",
+        "graphviz": f"{_NIXPKGS}#graphviz",
+        "gtkwave": f"{_NIXPKGS}#gtkwave",
     }.get(key)
     if not spec:
         return None

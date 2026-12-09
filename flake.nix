@@ -1,23 +1,60 @@
 {
-  description = "LanEx — Nix-hermetic LibreLane cockpit";
+  description = "LanEx — tools from nixpkgs binary packages, not from-source EDA builds";
 
-  # Same cache declaration as LibreLane devops/flake.nix. --accept-flake-config
-  # in scripts/run-lanex-nix.sh accepts it.
-  nixConfig = {
-    extra-substituters = "https://nix-cache.fossi-foundation.org";
-    extra-trusted-public-keys = "nix-cache.fossi-foundation.org:3+K59iFwXqKsL7BNu6Guy0v+uTlwsxYQxjspXzqLYQs=";
-  };
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/ac62194c3917d5f474c1a844b6fd6da2db95077d";
 
-  inputs = {
-    # Do not follow a different nix-eda. LibreLane's lock is the one the FOSSi
-    # cache was built from; overriding it changes every tool hash and Nix
-    # compiles them.
-    librelane.url = "github:librelane/librelane/1e4f4d5bf9d2693798b12dc0c1cd0337ad266a0d";
-  };
-
-  outputs = { self, librelane, ... }: {
-    # LibreLane's own dev shell: Yosys, OpenROAD, OpenSTA, Magic, Netgen,
-    # KLayout, Verilator, Icarus, GTKWave, and Graphviz, as already built.
-    devShells = librelane.devShells;
-  };
+  outputs = { self, nixpkgs, ... }:
+    let
+      systems = [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ];
+    in {
+      # nix-eda's Verilator is 5.044 because it replaces the nixpkgs source.
+      # That derivation is not on cache.nixos.org, so Nix compiles it.
+      # These attributes are the Hydra builds of the same tools.
+      devShells = nixpkgs.lib.genAttrs systems (system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          librelane = pkgs.python3.pkgs.buildPythonPackage rec {
+            pname = "librelane";
+            version = "3.0.4";
+            format = "wheel";
+            src = pkgs.fetchPypi {
+              inherit pname version;
+              format = "wheel";
+              dist = "py3";
+              python = "py3";
+              hash = "sha256-iXPKfmDV9rFoTKRXI6e+tfJ+RXiMYtOsuVmCQlBPo1w=";
+            };
+            doCheck = false;
+            propagatedBuildInputs = with pkgs.python3.pkgs; [
+              click
+              pyyaml
+              rich
+              lxml
+              psutil
+              httpx
+            ];
+          };
+          py = pkgs.python3.withPackages (_ps: [ librelane ]);
+        in {
+          default = pkgs.mkShell {
+            packages = [
+              py
+              pkgs.yosys
+              pkgs.openroad
+              pkgs.magic-vlsi
+              pkgs.klayout
+              pkgs.iverilog
+              pkgs.verilator
+              pkgs.gtkwave
+              pkgs.graphviz
+              pkgs.git
+              pkgs.coreutils
+            ];
+            shellHook = ''
+              export LANEX_NIX=1
+              export PYTHONNOUSERSITE=1
+            '';
+          };
+        });
+    };
 }
