@@ -101,6 +101,61 @@ def provider_by_id(provider: str) -> Dict[str, Any]:
     raise ValueError(f"Unknown provider {provider}.")
 
 
+def _api_root(base: str) -> str:
+    """Normalize a console URL to the xAI / OpenAI-compatible ``.../v1`` root."""
+    root = (base or "").strip().rstrip("/")
+    for suffix in ("/chat/completions", "/responses", "/models"):
+        if root.endswith(suffix):
+            root = root[: -len(suffix)].rstrip("/")
+    if not root:
+        return ""
+    if not root.endswith("/v1"):
+        root += "/v1"
+    return root
+
+
+def _request_json(url: str, key: str, payload: Dict[str, Any] | None = None, timeout: float = 30) -> Any:
+    headers = {"Accept": "application/json", "User-Agent": "LanEx"}
+    data = None
+    method = "GET"
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+        data = json.dumps(payload).encode()
+        method = "POST"
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode()
+            return json.loads(raw) if raw else {}
+    except urllib.error.HTTPError as ex:
+        detail = ex.read().decode(errors="replace")[:500]
+        if ex.code in (401, 403):
+            raise ValueError(
+                "The Grok console rejected this API key. "
+                "Create a key at https://console.x.ai and paste that key here. "
+                f"({ex.code})"
+            ) from ex
+        raise ValueError(f"The model API returned {ex.code}: {detail}") from ex
+    except urllib.error.URLError as ex:
+        raise ValueError(f"Could not reach {url}: {ex.reason}") from ex
+
+
+def probe_models(base: str, api_key: str) -> List[str]:
+    """Confirm the key with the console's model list. Returns model ids."""
+    root = _api_root(base)
+    if not root:
+        raise ValueError("This provider has no API base URL.")
+    if not api_key:
+        raise ValueError("Enter the API key from the Grok console.")
+    body = _request_json(root + "/models", api_key, timeout=20)
+    rows = body.get("data") if isinstance(body, dict) else None
+    if not isinstance(rows, list):
+        raise ValueError("The Grok console answered, but not with a model list.")
+    return [str(row.get("id")) for row in rows if isinstance(row, dict) and row.get("id")]
+
+
 def connect(provider: str, api_key: str, base: str = "") -> Dict[str, Any]:
     spec = provider_by_id(provider)
     if api_key:
@@ -108,12 +163,20 @@ def connect(provider: str, api_key: str, base: str = "") -> Dict[str, Any]:
     elif not spec.get("key_optional") and not has_key(provider):
         raise ValueError("Enter an API key for this provider.")
     stored = _read_secrets().get(provider) or {}
-    endpoint = (base or stored.get("base") or spec.get("base") or "").rstrip("/")
+    key = stored.get("api_key") or api_key
+    typed = (base or "").strip()
+    remembered = (stored.get("base") or "").strip()
+    # A blank box must not reuse an old OpenAI URL saved when Cursor listed GPT.
+    if provider == "cursor" and not typed and "x.ai" not in remembered:
+        remembered = ""
+    raw = typed or remembered or spec.get("base") or ""
+    endpoint = raw.rstrip("/") if spec["kind"] in {"mcp", "anthropic"} else _api_root(raw)
     remote = None
+    live_models: List[str] = []
     if spec["kind"] == "mcp":
         if not endpoint:
             raise ValueError("A custom MCP provider needs its HTTP endpoint.")
-        remote = _mcp_initialize(endpoint, stored.get("api_key") or api_key)
+        remote = _mcp_initialize(endpoint, key)
         caps = remote.get("capabilities") or {}
         missing = [name for name in ("tools", "resources") if name not in caps]
         skills = caps.get("skills") or caps.get("experimental", {}).get("skills")
@@ -122,16 +185,25 @@ def connect(provider: str, api_key: str, base: str = "") -> Dict[str, Any]:
                 "That MCP server does not advertise version-2 tools, resources, and skills "
                 f"(missing: {', '.join(missing + ([] if skills else ['skills']))})."
             )
+    elif spec["kind"] == "openai" and provider == "cursor":
+        live_models = probe_models(endpoint, key)
+        wanted = list(spec.get("models") or [])
+        if wanted and not any(any(want in name for want in wanted) for name in live_models):
+            shown = ", ".join(live_models[:8]) or "none"
+            raise ValueError(
+                "The key reached the Grok console, but grok-4.7 is not on this account. "
+                f"Models returned: {shown}."
+            )
     return {
         "connected": True,
         "protocol": PROTOCOL,
         "version_label": VERSION_LABEL,
         "capabilities": capabilities(),
         "skills": [s["id"] for s in list_skills()],
-        "has_key": bool(stored.get("api_key") or api_key or spec.get("key_optional")),
+        "has_key": bool(key or spec.get("key_optional")),
         "provider": provider,
         "base": endpoint,
-        "models": list(spec.get("models") or []),
+        "models": list(spec.get("models") or []) or live_models,
         "remote": remote,
     }
 
@@ -166,15 +238,78 @@ def complete(provider: str, model: str, system: str, user: str, temperature: flo
     spec = provider_by_id(provider)
     stored = _read_secrets().get(provider) or {}
     key = stored.get("api_key") or ""
-    base = (stored.get("base") or spec.get("base") or "").rstrip("/")
+    remembered = (stored.get("base") or "").strip()
+    if provider == "cursor" and "x.ai" not in remembered:
+        remembered = ""
+    raw = remembered or spec.get("base") or ""
+    base = raw.rstrip("/") if spec["kind"] in {"mcp", "anthropic"} else _api_root(raw)
     if spec["kind"] == "anthropic":
         return _anthropic(base, key, model, system, user, temperature)
     if spec["kind"] == "mcp":
         return _mcp_sample(base, key, model, system, user)
-    return _openai(
-        base, key, model or (spec.get("models") or [""])[0], system, user, temperature,
-        effort=effort, fast=fast,
-    )
+    model = model or (spec.get("models") or [""])[0]
+    if str(model).startswith("grok-"):
+        return _grok(base, key, model, system, user, effort, fast)
+    return _openai(base, key, model, system, user, temperature, effort=effort, fast=fast)
+
+
+def _grok_text(body: Dict[str, Any]) -> str:
+    if isinstance(body.get("output_text"), str) and body["output_text"].strip():
+        return body["output_text"]
+    chunks: List[str] = []
+    for item in body.get("output") or []:
+        if not isinstance(item, dict):
+            continue
+        content = item.get("content")
+        if isinstance(content, str):
+            chunks.append(content)
+        elif isinstance(content, list):
+            for part in content:
+                if isinstance(part, dict) and part.get("text"):
+                    chunks.append(str(part["text"]))
+                elif isinstance(part, str):
+                    chunks.append(part)
+    if chunks:
+        return "\n".join(chunks)
+    try:
+        return body["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError):
+        return ""
+
+
+def _grok(base: str, key: str, model: str, system: str, user: str, effort: str, fast: bool) -> str:
+    """Grok 4.7 on the console Responses API, then Chat Completions."""
+    if not key:
+        raise ValueError("Enter the API key from the Grok console (console.x.ai).")
+    effort = effort or "high"
+    responses = {
+        "model": model,
+        "reasoning": {"effort": effort},
+        "input": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+    }
+    if fast:
+        responses["speed"] = "fast"
+    try:
+        body = _request_json(base + "/responses", key, responses, timeout=180)
+        text = _grok_text(body if isinstance(body, dict) else {})
+        if text.strip():
+            return text
+    except ValueError as ex:
+        if "rejected this API key" in str(ex):
+            raise
+    chat = {
+        "model": model,
+        "reasoning_effort": effort,
+        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+    }
+    body = _request_json(base + "/chat/completions", key, chat, timeout=180)
+    text = _grok_text(body if isinstance(body, dict) else {})
+    if not text.strip():
+        raise ValueError("The Grok console answered, but the reply had no text.")
+    return text
 
 
 def _post_openai(base: str, key: str, payload: Dict[str, Any]) -> str:
