@@ -32,5 +32,6 @@ if [ ! -f flake.lock ]; then
   echo "Writing flake.lock from the pinned inputs."
   nix_cmd flake lock
 fi
-exec nix_cmd develop --no-update-lock-file --command \
+exec nix --extra-experimental-features "nix-command flakes" --accept-flake-config \
+  develop --no-update-lock-file --command \
   env LANEX_NIX=1 python3 -m lanex "$@"
