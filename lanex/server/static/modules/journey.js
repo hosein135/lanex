@@ -127,7 +127,7 @@ function modelOptions(providerId, selected) {
 
 function connectionLine() {
   const p = providerById(view.provider);
-  if (!view.mcp || !view.mcp.connected || !p) return "Not connected. Open AI provider and connect the Grok console key.";
+  if (!view.mcp || !view.mcp.connected || !p) return "Not connected. Open AI provider and connect a Cursor API key.";
   const effort = ((p.efforts || []).find((e) => e.id === view.effort) || {}).label || "";
   const tier = ((p.speeds || []).find((e) => e.id === view.speed_tier) || {}).label || "";
   return [p.label, view.model, effort, tier].filter(Boolean).join(" · ");
@@ -284,7 +284,7 @@ function wire(host) {
     if (picked) upload = { filename: picked.name, text: await picked.text() };
     try {
       await call("connect", { provider, model, effort: val("jy-effort"), speed_tier: val("jy-tier"), api_key, base, skills });
-      toast.show(provider === "cursor" ? "Connected to the Grok console." : "Provider connected.", "success");
+      toast.show(provider === "cursor" ? "Connected to Cursor." : "Provider connected.", "success");
       if (upload) await call("upload", upload);
     } catch (ex) { toast.show(ex.message, "error"); }
   });

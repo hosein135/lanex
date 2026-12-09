@@ -8,8 +8,11 @@ model behind that session. API keys stay in ~/.lanex/secrets.json.
 
 from __future__ import annotations
 
+import base64
 import json
 import os
+import re
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -23,7 +26,7 @@ PROVIDERS = (
         "id": "cursor",
         "label": "Cursor (Grok)",
         "kind": "openai",
-        "base": "https://api.x.ai/v1",
+        "base": "https://api.cursor.com",
         "models": ["grok-4.7"],
         "efforts": [
             {"id": "xhigh", "label": "Extra high"},
@@ -36,7 +39,7 @@ PROVIDERS = (
             {"id": "standard", "label": "Standard"},
         ],
         "context_max": 500000,
-        "note": "Grok 4.7. Extra high is the deepest effort. Fast is the quicker serving tier (Cursor and Grok Build). Context is 500k. Tools, file upload, and skills stay on.",
+        "note": "Paste a Cursor API key (it starts with crsr_). LanEx calls api.cursor.com. Extra high and Fast are sent as that model's parameters. A console.x.ai key still uses the xAI API.",
     },
     {"id": "openai", "label": "OpenAI", "kind": "openai", "base": "https://api.openai.com/v1", "models": ["gpt-4.1", "gpt-4.1-mini"]},
     {"id": "anthropic", "label": "Anthropic", "kind": "anthropic", "base": "https://api.anthropic.com", "models": ["claude-sonnet-4-5", "claude-3-5-haiku-latest"]},
@@ -142,6 +145,96 @@ def _request_json(url: str, key: str, payload: Dict[str, Any] | None = None, tim
         raise ValueError(f"Could not reach {url}: {ex.reason}") from ex
 
 
+def _is_cursor_key(api_key: str) -> bool:
+    return (api_key or "").strip().startswith("crsr_")
+
+
+def _redact_key(text: str) -> str:
+    return re.sub(r"crsr_[A-Za-z0-9]+", "crsr_…", text or "")
+
+
+def _cursor_request(method: str, path: str, api_key: str, payload: Dict[str, Any] | None = None, timeout: float = 60) -> Any:
+    """Call api.cursor.com. Cursor keys authenticate as Basic user ``key:`` or Bearer."""
+    url = "https://api.cursor.com" + path
+    body = None if payload is None else json.dumps(payload).encode()
+    last_error: ValueError | None = None
+    for scheme in ("basic", "bearer"):
+        headers = {"Accept": "application/json", "User-Agent": "LanEx"}
+        if scheme == "basic":
+            token = base64.b64encode(f"{api_key.strip()}:".encode()).decode()
+            headers["Authorization"] = f"Basic {token}"
+        else:
+            headers["Authorization"] = f"Bearer {api_key.strip()}"
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(url, data=body, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                raw = resp.read().decode()
+                return json.loads(raw) if raw else {}
+        except urllib.error.HTTPError as ex:
+            detail = ex.read().decode(errors="replace")[:500]
+            detail = _redact_key(detail)
+            if ex.code in (401, 403) and scheme == "basic":
+                last_error = ValueError("Cursor rejected this API key.")
+                continue
+            if ex.code in (401, 403):
+                raise ValueError(
+                    "Cursor rejected this API key. Use a key from Cursor Settings → API Keys. "
+                    f"({ex.code})"
+                ) from ex
+            raise ValueError(f"Cursor returned {ex.code}: {detail}") from ex
+        except urllib.error.URLError as ex:
+            raise ValueError(f"Could not reach {url}: {ex.reason}") from ex
+    raise last_error or ValueError("Cursor rejected this API key.")
+
+
+def _cursor_models(api_key: str) -> List[Dict[str, Any]]:
+    body = _cursor_request("GET", "/v1/models", api_key, timeout=30)
+    if isinstance(body, list):
+        items = body
+    elif isinstance(body, dict):
+        items = body.get("items") or body.get("data") or body.get("models")
+    else:
+        items = None
+    if not isinstance(items, list):
+        raise ValueError("Cursor answered, but not with a model list.")
+    return [item for item in items if isinstance(item, dict) and item.get("id")]
+
+
+def _cursor_grok(items: List[Dict[str, Any]]) -> Dict[str, Any] | None:
+    for item in items:
+        names = [str(item.get("id") or ""), str(item.get("displayName") or "")]
+        names.extend(str(a) for a in item.get("aliases") or [])
+        blob = " ".join(names).lower()
+        if "grok" in blob and "4.7" in blob:
+            return item
+    return None
+
+
+def _cursor_params(item: Dict[str, Any] | None, effort: str, fast: bool) -> List[Dict[str, str]]:
+    """Map Extra high / Fast onto the parameter ids this Cursor model actually accepts."""
+    params: List[Dict[str, str]] = []
+    specs = (item or {}).get("parameters") or []
+    for spec in specs:
+        if not isinstance(spec, dict):
+            continue
+        pid = str(spec.get("id") or "")
+        values = [str(v.get("value")) for v in spec.get("values") or [] if isinstance(v, dict)]
+        low = pid.lower()
+        if "fast" in low:
+            choice = "true" if fast else "false"
+            params.append({"id": pid, "value": choice if not values or choice in values else values[0]})
+        elif effort and ("effort" in low or "reason" in low):
+            choice = effort if not values or effort in values else ("high" if "high" in values else (values[0] if values else effort))
+            params.append({"id": pid, "value": choice})
+    if not params:
+        if effort:
+            params.append({"id": "effort", "value": effort})
+        params.append({"id": "fast", "value": "true" if fast else "false"})
+    return params
+
+
 def probe_models(base: str, api_key: str) -> List[str]:
     """Confirm the key with the console's model list. Returns model ids."""
     root = _api_root(base)
@@ -159,17 +252,25 @@ def probe_models(base: str, api_key: str) -> List[str]:
 def connect(provider: str, api_key: str, base: str = "") -> Dict[str, Any]:
     spec = provider_by_id(provider)
     if api_key:
-        save_key(provider, api_key, base)
+        # A crsr_ key is a Cursor key. Never keep an xAI URL next to it.
+        store_base = "https://api.cursor.com" if provider == "cursor" and _is_cursor_key(api_key) else base
+        save_key(provider, api_key, store_base)
     elif not spec.get("key_optional") and not has_key(provider):
         raise ValueError("Enter an API key for this provider.")
     stored = _read_secrets().get(provider) or {}
     key = stored.get("api_key") or api_key
     typed = (base or "").strip()
     remembered = (stored.get("base") or "").strip()
-    # A blank box must not reuse an old OpenAI URL saved when Cursor listed GPT.
-    if provider == "cursor" and not typed and "x.ai" not in remembered:
-        remembered = ""
-    raw = typed or remembered or spec.get("base") or ""
+    if provider == "cursor" and _is_cursor_key(key):
+        # crsr_ keys authenticate only at api.cursor.com. Ignore a saved xAI URL.
+        raw = "https://api.cursor.com"
+    elif provider == "cursor":
+        # A blank box must not reuse an old OpenAI URL saved when Cursor listed GPT.
+        if not typed and "x.ai" not in remembered:
+            remembered = ""
+        raw = typed or remembered or "https://api.x.ai/v1"
+    else:
+        raw = typed or remembered or spec.get("base") or ""
     endpoint = raw.rstrip("/") if spec["kind"] in {"mcp", "anthropic"} else _api_root(raw)
     remote = None
     live_models: List[str] = []
@@ -185,6 +286,17 @@ def connect(provider: str, api_key: str, base: str = "") -> Dict[str, Any]:
                 "That MCP server does not advertise version-2 tools, resources, and skills "
                 f"(missing: {', '.join(missing + ([] if skills else ['skills']))})."
             )
+    elif provider == "cursor" and _is_cursor_key(key):
+        items = _cursor_models(key)
+        picked = _cursor_grok(items)
+        if picked is None:
+            shown = ", ".join(str(item.get("id")) for item in items[:8]) or "none"
+            raise ValueError(
+                "The key reached Cursor, but Grok 4.7 is not on this account. "
+                f"Models returned: {shown}."
+            )
+        endpoint = "https://api.cursor.com"
+        live_models = [str(picked.get("id"))]
     elif spec["kind"] == "openai" and provider == "cursor":
         live_models = probe_models(endpoint, key)
         wanted = list(spec.get("models") or [])
@@ -239,9 +351,11 @@ def complete(provider: str, model: str, system: str, user: str, temperature: flo
     stored = _read_secrets().get(provider) or {}
     key = stored.get("api_key") or ""
     remembered = (stored.get("base") or "").strip()
+    if provider == "cursor" and _is_cursor_key(key):
+        return _cursor_complete(key, model or "grok-4.7", system, user, effort, fast)
     if provider == "cursor" and "x.ai" not in remembered:
         remembered = ""
-    raw = remembered or spec.get("base") or ""
+    raw = remembered or ("https://api.x.ai/v1" if provider == "cursor" else spec.get("base") or "")
     base = raw.rstrip("/") if spec["kind"] in {"mcp", "anthropic"} else _api_root(raw)
     if spec["kind"] == "anthropic":
         return _anthropic(base, key, model, system, user, temperature)
@@ -251,6 +365,42 @@ def complete(provider: str, model: str, system: str, user: str, temperature: flo
     if str(model).startswith("grok-"):
         return _grok(base, key, model, system, user, effort, fast)
     return _openai(base, key, model, system, user, temperature, effort=effort, fast=fast)
+
+
+def _cursor_complete(api_key: str, model: str, system: str, user: str, effort: str, fast: bool) -> str:
+    """One no-repo Cloud Agent run. The reply is the run's result text."""
+    items = _cursor_models(api_key)
+    picked = _cursor_grok(items)
+    model_id = str((picked or {}).get("id") or model or "grok-4.7")
+    created = _cursor_request("POST", "/v1/agents", api_key, {
+        "name": "LanEx Verilog",
+        "prompt": {"text": system + "\n\n" + user},
+        "model": {"id": model_id, "params": _cursor_params(picked, effort, fast)},
+    }, timeout=60)
+    agent = (created or {}).get("agent") or {}
+    run = (created or {}).get("run") or {}
+    agent_id = str(agent.get("id") or "")
+    run_id = str(run.get("id") or agent.get("latestRunId") or "")
+    if not agent_id or not run_id:
+        raise ValueError("Cursor started no run for this prompt.")
+    deadline = time.time() + 150
+    last = ""
+    while time.time() < deadline:
+        info = _cursor_request("GET", f"/v1/agents/{agent_id}/runs/{run_id}", api_key, timeout=30)
+        status = str((info or {}).get("status") or "")
+        last = str((info or {}).get("result") or "")
+        if status == "FINISHED":
+            try:
+                _cursor_request("POST", f"/v1/agents/{agent_id}/archive", api_key, timeout=20)
+            except ValueError:
+                pass
+            if not last.strip():
+                raise ValueError("Cursor finished the run, but the reply had no text.")
+            return last
+        if status in {"ERROR", "CANCELLED", "EXPIRED"}:
+            raise ValueError(last.strip() or f"Cursor run {status.lower()}.")
+        time.sleep(3)
+    raise ValueError("Cursor accepted the key, but the Grok run did not finish in time. Try again.")
 
 
 def _grok_text(body: Dict[str, Any]) -> str:

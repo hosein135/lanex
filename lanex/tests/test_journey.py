@@ -124,3 +124,52 @@ def test_config_written(tmp_path: Path):
     cfg = json.loads((design / "config.json").read_text(encoding="utf-8"))
     assert cfg["DESIGN_NAME"] == "only"
     assert cfg["PDK"] == "sky130A"
+
+
+def test_cursor_key_connects_to_cursor_not_xai(tmp_path: Path, monkeypatch):
+    """A crsr_ key is a Cursor key. Connect must call api.cursor.com, never api.x.ai."""
+    from lanex.controller.journey import mcp
+
+    monkeypatch.setattr(mcp, "secrets_path", lambda: tmp_path / "secrets.json")
+    seen = {}
+
+    class Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps({"items": [{
+                "id": "grok-4.7",
+                "displayName": "Grok 4.7",
+                "parameters": [
+                    {"id": "fast", "values": [{"value": "false"}, {"value": "true"}]},
+                    {"id": "effort", "values": [{"value": "low"}, {"value": "xhigh"}]},
+                ],
+            }]}).encode()
+
+    def urlopen(req, timeout=0):
+        seen["url"] = req.full_url
+        seen["auth"] = req.get_header("Authorization")
+        return Resp()
+
+    monkeypatch.setattr(mcp.urllib.request, "urlopen", urlopen)
+    info = mcp.connect("cursor", "crsr_examplekey", "https://api.x.ai/v1")
+    assert info["base"] == "https://api.cursor.com"
+    assert seen["url"] == "https://api.cursor.com/v1/models"
+    assert seen["auth"].startswith("Basic ")
+    saved = json.loads((tmp_path / "secrets.json").read_text(encoding="utf-8"))
+    assert saved["cursor"]["base"] == "https://api.cursor.com"
+    assert "x.ai" not in saved["cursor"]["base"]
+    params = mcp._cursor_params(mcp._cursor_grok([{
+        "id": "grok-4.7",
+        "parameters": [
+            {"id": "fast", "values": [{"value": "true"}, {"value": "false"}]},
+            {"id": "effort", "values": [{"value": "xhigh"}, {"value": "high"}]},
+        ],
+    }]), "xhigh", True)
+    assert {"id": "fast", "value": "true"} in params
+    assert {"id": "effort", "value": "xhigh"} in params
+    assert mcp._redact_key("rejected crsr_examplekey") == "rejected crsr_…"
