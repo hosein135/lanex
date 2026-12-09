@@ -17,3 +17,8 @@ rev = "b3aad468604d3e488d627c0b43984eb60e75e782"
 repo = "github:fossi-foundation/nix-eda"
 rev = "8f990fb77529c09e540e453cd836af9930ec58db"
 follows = "nixpkgs=nixpkgs_eda"
+
+[pins.librelane]
+repo = "github:librelane/librelane"
+rev = "1e4f4d5bf9d2693798b12dc0c1cd0337ad266a0d"
+follows = "nix-eda=nix-eda"

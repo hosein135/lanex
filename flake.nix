@@ -11,20 +11,24 @@
     nixpkgs_eda.url = "github:nixos/nixpkgs/b3aad468604d3e488d627c0b43984eb60e75e782";
     nix-eda.url = "github:fossi-foundation/nix-eda/8f990fb77529c09e540e453cd836af9930ec58db";
     nix-eda.inputs.nixpkgs.follows = "nixpkgs_eda";
+    # The Python package and includedTools live on the LibreLane flake, which
+    # follows this nix-eda. nix-eda.legacyPackages.python3 has no librelane attr.
+    librelane.url = "github:librelane/librelane/1e4f4d5bf9d2693798b12dc0c1cd0337ad266a0d";
+    librelane.inputs.nix-eda.follows = "nix-eda";
   };
 
-  outputs = { self, nixpkgs, nix-eda, ... }:
+  outputs = { self, nixpkgs, librelane, ... }:
     let
       systems = [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ];
     in {
       devShells = nixpkgs.lib.genAttrs systems (system:
         let
-          eda = nix-eda.legacyPackages.${system};
-          py = eda.python3.withPackages (ps: [ ps.librelane ]);
-          tools = eda.librelane.includedTools or [ ];
+          pkgs = librelane.legacyPackages.${system};
+          ll = pkgs.python3.pkgs.librelane;
+          py = pkgs.python3.withPackages (_ps: [ ll ]);
         in {
-          default = eda.mkShell {
-            packages = [ py eda.git eda.gtkwave eda.iverilog eda.graphviz ] ++ tools;
+          default = pkgs.mkShell {
+            packages = [ py pkgs.git pkgs.gtkwave pkgs.iverilog pkgs.graphviz ] ++ ll.includedTools;
             shellHook = ''
               export LANEX_NIX=1
               export PYTHONNOUSERSITE=1

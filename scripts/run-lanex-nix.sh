@@ -24,13 +24,12 @@ export NIX_PATH=""
 # --accept-flake-config, the same place LibreLane puts it.
 export NIX_CONFIG="${NIX_CONFIG:-}
 experimental-features = nix-command flakes
-tarball-ttl = 31536000
 warn-dirty = false
 "
 nix_cmd() {
   nix --extra-experimental-features "nix-command flakes" --accept-flake-config "$@"
 }
-if [ ! -f flake.lock ]; then
+if [ ! -f flake.lock ] || ! grep -q 'librelane/librelane' flake.lock; then
   echo "Writing flake.lock from the pinned inputs."
   nix_cmd flake lock
 fi
