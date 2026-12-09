@@ -256,6 +256,7 @@ def test_gemini_connects_with_an_ai_studio_key(tmp_path: Path, monkeypatch):
     assert info["connected"] is True
     assert info["base"] == "https://generativelanguage.googleapis.com/v1beta"
     assert seen["url"].startswith("https://generativelanguage.googleapis.com/v1beta/models")
+    assert "key=AIzaexamplekey" in seen["url"]
     assert seen["key"] == "AIzaexamplekey"
     assert not seen["auth"]
     assert "gemini-3.1-pro-preview" in info["models"]
@@ -269,3 +270,24 @@ def test_gemini_connects_with_an_ai_studio_key(tmp_path: Path, monkeypatch):
     }
     assert "module inv" in mcp._gemini_text(reply)
     assert "hidden" not in mcp._gemini_text(reply)
+
+
+def test_gemini_html_403_is_not_shown_as_a_web_page(tmp_path: Path, monkeypatch):
+    import io
+    from email.message import Message
+
+    from lanex.controller.journey import mcp
+
+    monkeypatch.setattr(mcp, "secrets_path", lambda: tmp_path / "secrets.json")
+
+    def urlopen(req, timeout=0):
+        body = b"<!DOCTYPE html><html><title>Error 403 (Forbidden)!!1</title></html>"
+        raise mcp.urllib.error.HTTPError(req.full_url, 403, "Forbidden", Message(), io.BytesIO(body))
+
+    monkeypatch.setattr(mcp.urllib.request, "urlopen", urlopen)
+    with pytest.raises(ValueError) as caught:
+        mcp.connect("gemini", "AIzaexamplekey", "")
+    text = str(caught.value)
+    assert "Google blocked this call" in text
+    assert "<html" not in text
+    assert "AIzaexamplekey" not in text

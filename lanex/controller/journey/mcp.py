@@ -588,19 +588,37 @@ def _redact_gemini(text: str) -> str:
     return re.sub(r"AIza[0-9A-Za-z_\-]+", "AIza…", text or "")
 
 
+def _gemini_url(url: str, key: str) -> str:
+    """Google's own curl examples pass the key as ``?key=``. A header alone is dropped by some networks, and Google then returns its HTML 403 page."""
+    parts = urllib.parse.urlsplit(url)
+    query = [(name, value) for name, value in urllib.parse.parse_qsl(parts.query, keep_blank_values=True) if name != "key"]
+    query.append(("key", key.strip()))
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, urllib.parse.urlencode(query), ""))
+
+
 def _gemini_json(method: str, url: str, key: str, payload: Dict[str, Any] | None = None, timeout: float = 60) -> Any:
-    headers = {"Accept": "application/json", "x-goog-api-key": key.strip(), "User-Agent": "LanEx"}
+    headers = {
+        "Accept": "application/json",
+        "x-goog-api-key": key.strip(),
+        "User-Agent": "LanEx",
+    }
     data = None
     if payload is not None:
         headers["Content-Type"] = "application/json"
         data = json.dumps(payload).encode()
-    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    req = urllib.request.Request(_gemini_url(url, key), data=data, headers=headers, method=method)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read().decode()
             return json.loads(raw) if raw else {}
     except urllib.error.HTTPError as ex:
         detail = _redact_gemini(ex.read().decode(errors="replace")[:500])
+        if "<html" in detail.lower() or detail.lstrip().lower().startswith("<!doctype"):
+            raise ValueError(
+                "Google blocked this call before it reached Gemini. "
+                "In AI Studio, use a key with no website or app restriction. "
+                "The Gemini API also has to be available from this machine's network."
+            ) from ex
         message, _code = _cursor_error_parts(detail)
         if ex.code in (400, 401, 403) and "api key" in (message or detail).lower():
             raise ValueError("Gemini rejected this API key. Create one at https://aistudio.google.com/apikey.") from ex
