@@ -2,11 +2,8 @@
   description = "LanEx — Nix-hermetic LibreLane cockpit";
 
   nixConfig = {
-    extra-experimental-features = [ "nix-command" "flakes" ];
-    extra-substituters = [ "https://nix-cache.fossi-foundation.org" ];
-    extra-trusted-public-keys = [
-      "nix-cache.fossi-foundation.org:3+K59iFwXqKsL7BNu6Guy0v+uTlwsxYQxjspXzqLYQs="
-    ];
+    extra-substituters = "https://nix-cache.fossi-foundation.org";
+    extra-trusted-public-keys = "nix-cache.fossi-foundation.org:3+K59iFwXqKsL7BNu6Guy0v+uTlwsxYQxjspXzqLYQs=";
   };
 
   inputs = {
@@ -25,13 +22,15 @@
           eda = nix-eda.legacyPackages.${system};
           py = eda.python3.withPackages (ps: [ ps.librelane ]);
           tools = eda.librelane.includedTools or [ ];
-        in eda.mkShell {
-          packages = [ py eda.git eda.gtkwave eda.iverilog eda.graphviz ] ++ tools;
-          shellHook = ''
-            export LANEX_NIX=1
-            export PYTHONNOUSERSITE=1
-            export PYTHONPATH="${self}''${PYTHONPATH:+:}$PYTHONPATH"
-          '';
+        in {
+          default = eda.mkShell {
+            packages = [ py eda.git eda.gtkwave eda.iverilog eda.graphviz ] ++ tools;
+            shellHook = ''
+              export LANEX_NIX=1
+              export PYTHONNOUSERSITE=1
+              export PYTHONPATH="${self}''${PYTHONPATH:+:}$PYTHONPATH"
+            '';
+          };
         });
     };
 }

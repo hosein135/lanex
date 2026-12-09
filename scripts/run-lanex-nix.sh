@@ -18,10 +18,12 @@ fi
 # Same as LibreLane run.sh enable_flakes: flakes stay off in nix.conf, so this
 # process turns them on. The flag is required before Nix will read flake.nix.
 export NIX_PATH=""
+# experimental-features is not restricted. substituters and trusted-public-keys
+# are: an untrusted user cannot set them here, and Nix drops them with a warning.
+# The FOSSi cache is declared in flake.nix nixConfig and accepted with
+# --accept-flake-config, the same place LibreLane puts it.
 export NIX_CONFIG="${NIX_CONFIG:-}
 experimental-features = nix-command flakes
-substituters = https://cache.nixos.org https://nix-cache.fossi-foundation.org
-trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY= nix-cache.fossi-foundation.org:3+K59iFwXqKsL7BNu6Guy0v+uTlwsxYQxjspXzqLYQs=
 tarball-ttl = 31536000
 warn-dirty = false
 "
