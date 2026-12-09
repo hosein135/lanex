@@ -224,3 +224,48 @@ def test_cursor_connects_when_model_list_is_forbidden(tmp_path: Path, monkeypatc
     assert info["connected"] is True
     assert info["base"] == "https://api.cursor.com"
     assert "grok-4.7" in info["models"]
+
+
+def test_gemini_connects_with_an_ai_studio_key(tmp_path: Path, monkeypatch):
+    from lanex.controller.journey import mcp
+
+    monkeypatch.setattr(mcp, "secrets_path", lambda: tmp_path / "secrets.json")
+    seen = {}
+
+    class Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps({"models": [{
+                "name": "models/gemini-2.5-flash",
+                "supportedGenerationMethods": ["generateContent"],
+            }]}).encode()
+
+    def urlopen(req, timeout=0):
+        seen["url"] = req.full_url
+        seen["key"] = req.get_header("X-goog-api-key")
+        seen["auth"] = req.get_header("Authorization")
+        return Resp()
+
+    monkeypatch.setattr(mcp.urllib.request, "urlopen", urlopen)
+    info = mcp.connect("gemini", "AIzaexamplekey", "")
+    assert info["connected"] is True
+    assert info["base"] == "https://generativelanguage.googleapis.com/v1beta"
+    assert seen["url"].startswith("https://generativelanguage.googleapis.com/v1beta/models")
+    assert seen["key"] == "AIzaexamplekey"
+    assert not seen["auth"]
+    assert "gemini-3.1-pro-preview" in info["models"]
+    assert mcp._gemini_thinking("gemini-3.1-pro-preview", "high") == {"thinkingLevel": "HIGH"}
+    assert mcp._gemini_thinking("gemini-2.5-flash", "low") == {"thinkingBudget": 1024}
+    reply = {
+        "candidates": [{"content": {"parts": [
+            {"thought": True, "text": "hidden"},
+            {"text": "module inv(input a, output y); assign y = ~a; endmodule"},
+        ]}}],
+    }
+    assert "module inv" in mcp._gemini_text(reply)
+    assert "hidden" not in mcp._gemini_text(reply)

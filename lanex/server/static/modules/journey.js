@@ -127,7 +127,7 @@ function modelOptions(providerId, selected) {
 
 function connectionLine() {
   const p = providerById(view.provider);
-  if (!view.mcp || !view.mcp.connected || !p) return "Not connected. Open AI provider and connect a Cursor API key.";
+  if (!view.mcp || !view.mcp.connected || !p) return "Not connected. Open AI provider and connect.";
   const effort = ((p.efforts || []).find((e) => e.id === view.effort) || {}).label || "";
   const tier = ((p.speeds || []).find((e) => e.id === view.speed_tier) || {}).label || view.speed || "";
   const ctx = view.context ? `${view.context} tokens` : "";

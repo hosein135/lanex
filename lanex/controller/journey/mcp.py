@@ -2,7 +2,7 @@
 
 The in-app session speaks the 2025-11-25 Model Context Protocol surface LanEx
 treats as version 2: tools, resources (file upload), and skills. The selected
-provider (Cursor, OpenAI, Anthropic, Ollama, or a remote MCP endpoint) is the
+provider (Cursor, Gemini, OpenAI, Anthropic, Ollama, or a remote MCP endpoint) is the
 model behind that session. API keys stay in ~/.lanex/secrets.json.
 """
 
@@ -14,6 +14,7 @@ import os
 import re
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List
@@ -40,6 +41,20 @@ PROVIDERS = (
         ],
         "context_max": 500000,
         "note": "Paste a Cursor API key (it starts with crsr_). LanEx calls api.cursor.com. Extra high and Fast are sent as that model's parameters. A console.x.ai key still uses the xAI API.",
+    },
+    {
+        "id": "gemini",
+        "label": "Gemini",
+        "kind": "gemini",
+        "base": "https://generativelanguage.googleapis.com/v1beta",
+        "models": ["gemini-3.1-pro-preview", "gemini-3.6-flash", "gemini-3-flash-preview", "gemini-2.5-flash"],
+        "efforts": [
+            {"id": "high", "label": "High"},
+            {"id": "medium", "label": "Medium"},
+            {"id": "low", "label": "Low"},
+        ],
+        "context_max": 1048576,
+        "note": "Paste a Gemini API key from Google AI Studio. Leave the base URL blank. High, medium, and low set the thinking level on Gemini 3. Gemini 2.5 uses a thinking budget.",
     },
     {"id": "openai", "label": "OpenAI", "kind": "openai", "base": "https://api.openai.com/v1", "models": ["gpt-4.1", "gpt-4.1-mini"]},
     {"id": "anthropic", "label": "Anthropic", "kind": "anthropic", "base": "https://api.anthropic.com", "models": ["claude-sonnet-4-5", "claude-3-5-haiku-latest"]},
@@ -313,7 +328,12 @@ def connect(provider: str, api_key: str, base: str = "") -> Dict[str, Any]:
         raw = typed or remembered or "https://api.x.ai/v1"
     else:
         raw = typed or remembered or spec.get("base") or ""
-    endpoint = raw.rstrip("/") if spec["kind"] in {"mcp", "anthropic"} else _api_root(raw)
+    if spec["kind"] == "gemini":
+        endpoint = _gemini_root(raw)
+    elif spec["kind"] in {"mcp", "anthropic"}:
+        endpoint = raw.rstrip("/")
+    else:
+        endpoint = _api_root(raw)
     remote = None
     live_models: List[str] = []
     if spec["kind"] == "mcp":
@@ -341,6 +361,8 @@ def connect(provider: str, api_key: str, base: str = "") -> Dict[str, Any]:
         picked = _cursor_grok(items) if items else None
         endpoint = "https://api.cursor.com"
         live_models = [str(picked.get("id"))] if picked else list(spec.get("models") or ["grok-4.7"])
+    elif spec["kind"] == "gemini":
+        _gemini_models(endpoint, key)
     elif spec["kind"] == "openai" and provider == "cursor":
         live_models = probe_models(endpoint, key)
         wanted = list(spec.get("models") or [])
@@ -397,6 +419,8 @@ def complete(provider: str, model: str, system: str, user: str, temperature: flo
     remembered = (stored.get("base") or "").strip()
     if provider == "cursor" and _is_cursor_key(key):
         return _cursor_complete(key, model or "grok-4.7", system, user, effort, fast)
+    if spec["kind"] == "gemini":
+        return _gemini(_gemini_root(remembered or spec.get("base") or ""), key, model, system, user, temperature, effort)
     if provider == "cursor" and "x.ai" not in remembered:
         remembered = ""
     raw = remembered or ("https://api.x.ai/v1" if provider == "cursor" else spec.get("base") or "")
@@ -546,6 +570,118 @@ def _openai(base: str, key: str, model: str, system: str, user: str, temperature
             payload.pop("speed", None)
             return _post_openai(base, key, payload)
         raise
+
+
+def _gemini_root(base: str) -> str:
+    root = (base or "").strip().rstrip("/")
+    if not root:
+        root = "https://generativelanguage.googleapis.com/v1beta"
+    for suffix in ("/models", ":generateContent"):
+        if root.endswith(suffix):
+            root = root[: -len(suffix)].rstrip("/")
+    if root.endswith("generativelanguage.googleapis.com"):
+        root += "/v1beta"
+    return root
+
+
+def _redact_gemini(text: str) -> str:
+    return re.sub(r"AIza[0-9A-Za-z_\-]+", "AIza…", text or "")
+
+
+def _gemini_json(method: str, url: str, key: str, payload: Dict[str, Any] | None = None, timeout: float = 60) -> Any:
+    headers = {"Accept": "application/json", "x-goog-api-key": key.strip(), "User-Agent": "LanEx"}
+    data = None
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+        data = json.dumps(payload).encode()
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode()
+            return json.loads(raw) if raw else {}
+    except urllib.error.HTTPError as ex:
+        detail = _redact_gemini(ex.read().decode(errors="replace")[:500])
+        message, _code = _cursor_error_parts(detail)
+        if ex.code in (400, 401, 403) and "api key" in (message or detail).lower():
+            raise ValueError("Gemini rejected this API key. Create one at https://aistudio.google.com/apikey.") from ex
+        raise ValueError(f"Gemini returned {ex.code}: {message or detail}") from ex
+    except urllib.error.URLError as ex:
+        raise ValueError(f"Could not reach Gemini: {ex.reason}") from ex
+
+
+def _gemini_models(base: str, key: str) -> List[str]:
+    if not key:
+        raise ValueError("Enter a Gemini API key from Google AI Studio.")
+    body = _gemini_json("GET", _gemini_root(base) + "/models?pageSize=100", key, timeout=30)
+    rows = body.get("models") if isinstance(body, dict) else None
+    if not isinstance(rows, list):
+        raise ValueError("Gemini answered, but not with a model list.")
+    ids = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        methods = row.get("supportedGenerationMethods") or []
+        if methods and "generateContent" not in methods:
+            continue
+        name = str(row.get("name") or "").rsplit("/", 1)[-1]
+        if name:
+            ids.append(name)
+    if not ids:
+        raise ValueError("The key reached Gemini, but no generateContent model was listed.")
+    return ids
+
+
+def _gemini_thinking(model: str, effort: str) -> Dict[str, Any]:
+    level = {"high": "HIGH", "medium": "MEDIUM", "low": "LOW"}.get(effort or "")
+    if not level:
+        return {}
+    if model.startswith("gemini-2.5") or model.startswith("gemini-2.0"):
+        return {"thinkingBudget": {"HIGH": 8192, "MEDIUM": 4096, "LOW": 1024}[level]}
+    if model.startswith("gemini-3") or model.startswith("gemini-4"):
+        return {"thinkingLevel": level}
+    return {}
+
+
+def _gemini_text(body: Dict[str, Any]) -> str:
+    chunks: List[str] = []
+    for cand in body.get("candidates") or []:
+        if not isinstance(cand, dict):
+            continue
+        content = cand.get("content") or {}
+        for part in content.get("parts") or []:
+            if isinstance(part, dict) and part.get("text") and not part.get("thought"):
+                chunks.append(str(part["text"]))
+    return "\n".join(chunks).strip()
+
+
+def _gemini(base: str, key: str, model: str, system: str, user: str, temperature: float, effort: str) -> str:
+    if not key:
+        raise ValueError("Enter a Gemini API key from Google AI Studio.")
+    model_id = (model or "gemini-3-flash-preview").rsplit("/", 1)[-1]
+    url = _gemini_root(base) + "/models/" + urllib.parse.quote(model_id) + ":generateContent"
+    thinking = _gemini_thinking(model_id, effort)
+    payload: Dict[str, Any] = {
+        "systemInstruction": {"parts": [{"text": system}]},
+        "contents": [{"role": "user", "parts": [{"text": user}]}],
+        "generationConfig": {"temperature": temperature},
+    }
+    if thinking:
+        payload["generationConfig"]["thinkingConfig"] = thinking
+    try:
+        body = _gemini_json("POST", url, key, payload, timeout=180)
+    except ValueError as ex:
+        if thinking and "returned 400" in str(ex):
+            payload["generationConfig"].pop("thinkingConfig", None)
+            body = _gemini_json("POST", url, key, payload, timeout=180)
+        else:
+            raise
+    text = _gemini_text(body if isinstance(body, dict) else {})
+    if text:
+        return text
+    reason = ""
+    if isinstance(body, dict):
+        reason = str((body.get("promptFeedback") or {}).get("blockReason") or "")
+    raise ValueError(reason or "Gemini answered, but the reply had no text.")
 
 
 def _anthropic(base: str, key: str, model: str, system: str, user: str, temperature: float) -> str:
