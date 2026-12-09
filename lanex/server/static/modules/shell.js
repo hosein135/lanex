@@ -282,13 +282,13 @@ async function manageProjects() {
 
 // ------------------------------------------------------------ run menu + status mirrors
 const MODE_NAMES = { auto: "Full auto", semi: "Step by step" };
-const ENGINE_NAMES = { container: "Container", local: "Local tools" };
+const ENGINE_NAMES = { container: "Container", local: "Local tools", nix: "Nix" };
 
 export function paintRunSettings() {
   const m = document.getElementById("st-mode-v");
   const e = document.getElementById("st-engine-v");
   if (m) m.textContent = MODE_NAMES[state.mode] || "Full auto";
-  if (e) e.textContent = ENGINE_NAMES[state.runMode === "local" ? "local" : "container"];
+  if (e) e.textContent = ENGINE_NAMES[state.runMode] || "Nix";
 }
 
 export function paintProgress(done, total) {

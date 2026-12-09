@@ -67,7 +67,7 @@ function prefetch(names) {
 
 // Map each side-nav tab to a line-style SVG icon (replaces per-OS emoji glyphs).
 const TAB_ICONS = {
-  setup: "folder", pipeline: "flow", runs: "clock",
+  guide: "play", setup: "folder", pipeline: "flow", runs: "clock",
   ide: "code", tools: "tools", analytics: "chart", verify: "check",
   dse: "beaker", layout: "grid", cells: "layers", manual: "command", settings: "gear",
 };
@@ -224,9 +224,10 @@ async function boot() {
     }
     paintOnboardChecklist();  // E5.1 — reflect the real design/PDK/run state now
 
-    // Open on Setup (the design/PDK/run entry point) for a bare address,
-    // whatever tab was last visited; an address that names a page (#ide after
-    // a reload, a pasted #verify) opens that page instead.
+    // Open on Guide for a bare address, whatever tab was last visited; an
+    // address that names a page (#ide after a reload, a pasted #verify) opens
+    // that page instead.
+    await import("./modules/journey.js");
     const asked = hashTab();
     // Hide splash and reveal the app (then take the splash out of the
     // document: a hidden spinner still animates every frame).

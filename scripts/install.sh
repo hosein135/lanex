@@ -41,8 +41,8 @@ shopt -s extglob 2>/dev/null || true
 #   LANEX_REPO=<owner/name>  GitHub repository for LANEX_REF (default:
 #                     lanex-eda/lanex; useful for fork candidates)
 #   LANEX_PIP_CONSTRAINT=<path>  pip constraints file (versions only). Default:
-#                     windows/setup/constraints.txt from the same ref, the
-#                     exact package versions Windows Setup ships.
+#                     lanex/data/constraints.txt from the same ref, the
+#                     exact package versions this release ships.
 #   LANEX_UNPINNED=1  newest compatible Python packages instead of those pins
 #   LANEX_PIP_LOCK=<path>  hash-locked requirements file (the Windows appliance).
 #                     Every dependency is installed with pip --require-hashes
@@ -498,8 +498,8 @@ build_tools_stage() {
 
 PINNED=0
 pin_constraints() {
-    # The exact Python package versions Windows Setup ships and tests
-    # (windows/setup/constraints.txt), taken from the same ref as the LanEx
+    # The exact Python package versions this release ships and tests
+    # (lanex/data/constraints.txt), taken from the same ref as the LanEx
     # source, so a curl install gets the same tree instead of whatever PyPI
     # published this morning. pyproject.toml pins only librelane and ciel.
     [ -n "${LANEX_PIP_LOCK:-}" ] && return 0
@@ -514,14 +514,14 @@ pin_constraints() {
             # A path without spaces: pip splits PIP_CONSTRAINT on whitespace.
             dir="$(mktemp -d 2>/dev/null || mktemp -d -t lanex)" || return 0
             f="$dir/constraints.txt"
-            if ! fetch_url "https://raw.githubusercontent.com/${REPO}/${REF}/windows/setup/constraints.txt" "$f"; then
+            if ! fetch_url "https://raw.githubusercontent.com/${REPO}/${REF}/lanex/data/constraints.txt" "$f"; then
                 warn "Could not fetch the tested package versions for ${REF}; using the newest compatible ones."
                 return 0
             fi ;;
         pypi) return 0 ;;
-        *)  [ -f "$src/windows/setup/constraints.txt" ] || return 0
+        *)  [ -f "$src/lanex/data/constraints.txt" ] || return 0
             case "$src" in *[[:space:]]*) return 0 ;; esac
-            f="$src/windows/setup/constraints.txt" ;;
+            f="$src/lanex/data/constraints.txt" ;;
     esac
     if ! grep -q '^librelane==' "$f" 2>/dev/null; then
         warn "The tested package list for ${REF} looks wrong; using the newest compatible versions."
@@ -530,7 +530,7 @@ pin_constraints() {
     export PIP_CONSTRAINT="$f"
     PINNED=1
     if [ "$src" = github ]; then
-        note "Python packages: the tested versions (windows/setup/constraints.txt at ${REF})"
+        note "Python packages: the tested versions (lanex/data/constraints.txt at ${REF})"
     else
         note "Python packages: the tested versions ($f)"
     fi
@@ -928,8 +928,7 @@ fetch_url() {  # url dest
     return 1
 }
 
-# The GDS3D source commit LanEx builds; the same pin scripts/build_windows_release.py
-# writes into the Windows build manifest.
+# The GDS3D source commit LanEx builds.
 GDS3D_COMMIT="${LANEX_GDS3D_COMMIT:-dc6d965225c9f5ed2a6faefb7ea30665429060fe}"
 
 app_python() {  # the interpreter of the installed LanEx (pipx venv or ~/.lanex/venv)
@@ -952,19 +951,19 @@ fetch_manifest() {
     mkdir -p "$dir" || die "Could not create $dir. Check its owner (ls -ld $dir), then re-run."
     MANIFEST="$dir/build-manifest.json"
     src="${LANEX_MANIFEST:-}"
-    if [ -z "$src" ] && [ -n "${LANEX_FROM:-}" ] && [ -f "${LANEX_FROM}/windows/setup/build-manifest.json" ]; then
-        src="${LANEX_FROM}/windows/setup/build-manifest.json"
+    if [ -z "$src" ] && [ -n "${LANEX_FROM:-}" ] && [ -f "${LANEX_FROM}/lanex/data/build-manifest.json" ]; then
+        src="${LANEX_FROM}/lanex/data/build-manifest.json"
     fi
     if [ -n "$src" ]; then
         note "Using the component manifest $src"
         cp "$src" "$MANIFEST.tmp" 2>/dev/null || die "The component manifest $src could not be read."
     else
-        if [ -n "${LANEX_FROM:-}" ] && [ -f "${LANEX_FROM}/windows/setup/pdk-assets.json" ]; then
-            assets="${LANEX_FROM}/windows/setup/pdk-assets.json"
+        if [ -n "${LANEX_FROM:-}" ] && [ -f "${LANEX_FROM}/lanex/data/pdk-assets.json" ]; then
+            assets="${LANEX_FROM}/lanex/data/pdk-assets.json"
         else
             assets="$dir/pdk-assets.json"
             note "Fetching the PDK file checksums for ${REF}"
-            fetch_url "https://raw.githubusercontent.com/${REPO}/${REF}/windows/setup/pdk-assets.json" "$assets.tmp" \
+            fetch_url "https://raw.githubusercontent.com/${REPO}/${REF}/lanex/data/pdk-assets.json" "$assets.tmp" \
                 && mv -f "$assets.tmp" "$assets" \
                 || { rm -f "$assets.tmp"; warn "PDK checksum list unavailable; PDK downloads are checked by their pinned commit only."; assets=""; }
         fi
@@ -2913,8 +2912,8 @@ uninstall_main() {
         esac
     done
     if [ -f /etc/lanex/appliance.json ]; then
-        die "This is LanEx's environment inside Windows. Remove LanEx from Windows instead:
-   Start menu > LanEx (EDA) > Uninstall or remove LanEx."
+        die "This environment is marked as a managed LanEx appliance (/etc/lanex/appliance.json).
+   Uninstall it with the program that created it, not this script."
     fi
     say "Uninstalling LanEx"
     if find_installed_launcher; then

@@ -10,7 +10,7 @@ name: CI
 
 on:
   push:
-    branches: [main, windows-installer-support]
+    branches: [main]
   pull_request:
   schedule:
     - cron: "0 6 * * *" # daily, 06:00 UTC

@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from lanex.controller import container_run, installer, pdk as pdk_mod, platform_env, updatecheck
+from lanex.controller import container_run, installer, pdk as pdk_mod, updatecheck
 
 _REPO = Path(__file__).resolve().parents[2]
 
@@ -157,12 +157,9 @@ def test_pinned_requirement_matches_pyproject():
     assert installer.pinned_requirement("librelane") == f"librelane=={want}"
 
 
-def test_shipped_constraints_equal_the_windows_ones():
-    # lanex/data/constraints.txt ships in the wheel for Tools-page installs;
-    # windows/setup/make-lock.sh writes both.
-    a = (_REPO / "lanex" / "data" / "constraints.txt").read_text(encoding="utf-8")
-    b = (_REPO / "windows" / "setup" / "constraints.txt").read_text(encoding="utf-8")
-    assert a == b
+def test_shipped_constraints_pin_librelane():
+    text = (_REPO / "lanex" / "data" / "constraints.txt").read_text(encoding="utf-8")
+    assert "librelane==" in text
 
 
 def test_constraints_env_override_and_bad_file_skipped(tmp_path, monkeypatch, home):
@@ -474,22 +471,21 @@ def _release(tag="v1.1.0", **kw):
     d = {"tag_name": tag, "name": "LanEx " + tag, "draft": False, "prerelease": False,
          "html_url": f"https://github.com/lanex-eda/lanex/releases/tag/{tag}",
          "published_at": "2026-12-01T10:00:00Z",
-         "assets": [{"name": "LanEx-Setup-1.1.0.exe",
-                     "browser_download_url": f"https://github.com/lanex-eda/lanex/releases/download/{tag}/LanEx-Setup-1.1.0.exe"}]}
+         "assets": []}
     d.update(kw)
     return d
 
 
 def test_release_answer_is_validated():
     r = updatecheck._release_from_json(_release())
-    assert r["version"] == "1.1.0" and r["windows_installer"].endswith(".exe")
+    assert r["version"] == "1.1.0" and "windows_installer" not in r
     assert updatecheck._release_from_json(_release(draft=True)) is None
     assert updatecheck._release_from_json(_release(prerelease=True)) is None
     assert updatecheck._release_from_json(_release(tag="v1; rm -rf /")) is None
     odd = updatecheck._release_from_json(_release(html_url="https://evil.example/x",
                                                   assets=[{"name": "a.exe", "browser_download_url": "https://evil.example/a.exe"}]))
     assert odd["url"].startswith("https://github.com/lanex-eda/lanex/releases/")
-    assert odd["windows_installer"] == ""
+    assert "windows_installer" not in odd
 
 
 class _Resp:
@@ -561,13 +557,8 @@ def test_status_never_goes_online(home, monkeypatch):
     assert s["latest"] is None and s["newer"] is False and s["checked_at"] == 0
 
 
-def test_how_to_update_per_platform(home, monkeypatch):
+def test_how_to_update_uses_the_install_script(home):
     rel = updatecheck._release_from_json(_release())
-    monkeypatch.setattr(platform_env, "is_wsl", lambda: True)
-    (home / "runtime.json").write_text("{}")
-    win = updatecheck.how_to_update(rel)
-    assert win["platform"] == "windows" and win["download"].endswith(".exe")
-    (home / "runtime.json").unlink()
     unix = updatecheck.how_to_update(rel)
     assert unix["platform"] == "unix"
     assert unix["command"] == ("curl -fsSL https://raw.githubusercontent.com/lanex-eda/lanex/v1.1.0/"

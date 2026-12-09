@@ -1,0 +1,19 @@
+# Frozen inputs. Nix itself must be 2.28.5.
+# Do not bump these without updating flake.nix and docs/nix.md together.
+
+[nix]
+version = "2.28.5"
+installer = "https://releases.nixos.org/nix/nix-2.28.5/install"
+
+[pins.nixpkgs]
+repo = "github:NixOS/nixpkgs/nixos-25.05"
+rev = "ac62194c3917d5f474c1a844b6fd6da2db95077d"
+
+[pins.nixpkgs_eda]
+repo = "github:nixos/nixpkgs"
+rev = "b3aad468604d3e488d627c0b43984eb60e75e782"
+
+[pins.nix-eda]
+repo = "github:fossi-foundation/nix-eda"
+rev = "8f990fb77529c09e540e453cd836af9930ec58db"
+follows = "nixpkgs=nixpkgs_eda"

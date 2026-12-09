@@ -4,26 +4,15 @@
 
 LanEx takes a Verilog design all the way to a chip layout (a GDS file) with the open-source [LibreLane](https://github.com/librelane/librelane) flow, from a window instead of a terminal. You write and simulate your design, press Run, watch every stage, look at the finished chip in 2D and 3D, and when a run fails, LanEx tells you why in plain words and offers the fix.
 
-This is the first public beta. It installs with one click on Windows and with one command on Linux and macOS.
+This is the first public beta. It installs with one command on Linux and macOS.
 
 ## Install
-
-### Windows 10 / 11
-
-1. Download **LanEx-Setup.exe** below (6.1 MB, SHA-256 `3c5608f947d2955834d95462821fa8d4b425bcbfea58738ff526a9464c0f7711`).
-2. Run it. Windows says "Windows protected your PC" because the installer is not code-signed yet: click **More info**, then **Run anyway**.
-3. Click through Welcome, License and Configure (**Recommended** is right for a first chip), then **Install**. If WSL is not on yet, Windows asks for administrator permission and restarts once; Setup opens again by itself after you sign in.
-4. On the last page click **Finish**. LanEx opens. Pick **Make my first chip** and follow the six short steps.
-
-Everything goes into a private Linux environment of its own: your other WSL distros are not touched. Uninstall keeps your projects, tools and PDKs unless you ask it not to.
-
-### Linux and macOS
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/lanex-eda/lanex/main/scripts/install.sh | bash
 ```
 
-Works on Debian/Ubuntu, Fedora, Arch, openSUSE, macOS 13+ and inside WSL2. In a terminal it opens an installer with the same choices as Windows Setup, shows the download and disk size first, asks for your password once, and installs with a progress view. Then run `lanex`.
+Works on Debian/Ubuntu, Fedora, Arch, openSUSE, and macOS 13+. In a terminal it opens an installer, shows the download and disk size first, asks for your password once, and installs with a progress view. Then run `lanex`.
 
 <p align="center"><img src="../screenshots/installer-terminal.png" alt="The Linux and macOS installer" width="70%"></p>
 

@@ -151,15 +151,6 @@ def _release_from_json(data: Any) -> Optional[Dict[str, Any]]:
     prefix = f"https://github.com/{REPO}/releases/"
     if not url.startswith(prefix):
         url = f"{RELEASES_URL}/tag/{tag}"
-    installer = ""
-    for a in data.get("assets") or []:
-        if not isinstance(a, dict):
-            continue
-        name = str(a.get("name") or "")
-        link = str(a.get("browser_download_url") or "")
-        if name.lower().endswith(".exe") and link.startswith(f"https://github.com/{REPO}/releases/download/"):
-            installer = link
-            break
     name = str(data.get("name") or tag)[:120]
     return {
         "tag": tag,
@@ -167,7 +158,6 @@ def _release_from_json(data: Any) -> Optional[Dict[str, Any]]:
         "name": name,
         "url": url,
         "published_at": str(data.get("published_at") or "")[:40],
-        "windows_installer": installer,
     }
 
 
@@ -204,23 +194,8 @@ def fetch_latest(timeout: float = TIMEOUT_S) -> Dict[str, Any]:
 # ---------------------------------------------------------------- answers
 
 def how_to_update(release: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    """The update step for this install: Windows Setup's EXE, or the one-liner."""
+    """The update step: re-run the install script for this release."""
     tag = (release or {}).get("tag") or ""
-    windows = False
-    try:
-        from . import platform_env
-
-        # The Windows appliance: WSL, and Windows Setup wrote runtime.json.
-        windows = platform_env.is_wsl() and (platform_env.home() / "runtime.json").is_file()
-    except Exception:
-        windows = False
-    if windows:
-        return {
-            "platform": "windows",
-            "text": "Download the new LanEx Setup and run it. It updates LanEx in place; "
-                    "your projects, runs and PDKs are kept.",
-            "download": (release or {}).get("windows_installer") or (release or {}).get("url") or RELEASES_URL,
-        }
     ref = tag if _TAG_RX.match(tag) else "main"
     cmd = (f"curl -fsSL https://raw.githubusercontent.com/{REPO}/{ref}/scripts/install.sh"
            f" | LANEX_REF={ref} bash")

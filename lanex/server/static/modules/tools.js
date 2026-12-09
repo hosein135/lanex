@@ -592,6 +592,16 @@ function engineName(c) {
 
 const RECOMMENDED_KEYS = new Set(["iverilog", "graphviz", "gtkwave"]);
 
+function nativeEngine(runMode) {
+  return runMode === "local" || runMode === "nix";
+}
+
+function engineLabel(runMode) {
+  if (runMode === "nix") return "Nix";
+  if (runMode === "local") return "Local tools";
+  return "Container";
+}
+
 // Everything that needs the user, from the /api/tools facts alone.
 // Each item: { key, tone: "fail"|"warn"|"busy"|"info", title, detail,
 // fix?: { label, id, sel? } (the button on the page it clicks), show (element id) }.
@@ -601,9 +611,9 @@ export function attentionItems(info, { runMode = "container", installJobs = {}, 
   const pdk = i.pdk || {};
   const cat = i.pdk_catalog || {};
   const tools = i.tools || [];
-  const local = runMode === "local";
+  const local = nativeEngine(runMode);
   const engTone = local ? "warn" : "fail";
-  const onlyContainer = local ? " Only the Container engine needs it; you have Local tools selected." : "";
+  const onlyContainer = local ? " Only the Container engine needs it; you have " + engineLabel(runMode) + " selected." : "";
   const name = engineName(c);
   const items = [];
 
@@ -692,7 +702,7 @@ export function attentionItems(info, { runMode = "container", installJobs = {}, 
     for (const t of missing) {
       const canInstall = !t.container_only && (Array.isArray(t.install_recipe) || !!t.install_recipe);
       items.push({ key: "local-" + t.key, tone: "fail", show: "tl-local-" + t.key,
-        title: t.label + (t.windows_only ? " is a Windows build the Linux flow can't use" : " is not installed for the Local tools engine"),
+        title: t.label + (t.windows_only ? " is a Windows build the Linux flow can't use" : " is not installed for the " + engineLabel(runMode) + " engine"),
         detail: t.container_only
           ? "It has no system package: install it with Nix or conda (litex-hub), or switch the run engine to Container, which has it."
           : "Install it here, or switch the run engine to Container, which has it.",
@@ -747,7 +757,7 @@ function paintSummary(info) {
   // One square per component on the page (the local toolchain only counts
   // with the Local tools engine; with Container the image has it).
   const comps = Array.from(list.querySelectorAll("[data-status]:not(.tl-skel)"))
-    .filter((el) => el.id && (state.runMode === "local" || !el.closest("#local-tools-card")));
+    .filter((el) => el.id && (nativeEngine(state.runMode) || !el.closest("#local-tools-card")));
   const kind = (st) => FAIL.has(st) ? "fail" : WARN.has(st) ? "warn" : st === "busy" ? "busy" : st === "off" ? "off" : "pass";
   const counts = { pass: 0, fail: 0, warn: 0, busy: 0, off: 0 };
   comps.forEach((el) => { counts[kind(el.dataset.status)]++; });
@@ -770,7 +780,7 @@ function paintSummary(info) {
     c.image_present ? "LibreLane <b>" + esc(c.librelane_version || "") + "</b> image" : "no LibreLane image",
     "<b>" + nPdk + "</b> PDK " + (nPdk === 1 ? "variant" : "variants"),
     "<b>" + helpersIn + "</b> of 3 helpers",
-    "run engine <b>" + (state.runMode === "local" ? "Local tools" : "Container") + "</b>",
+    "run engine <b>" + engineLabel(state.runMode) + "</b>",
   ];
 
   const main = items.filter((x) => x.tone !== "info");
@@ -1108,8 +1118,8 @@ function paintRuntimeCard(container) {
   if (c.ready && c.pulling && !_pull.active) resumePullUI();
   if (rows) rows.innerHTML = engineTilesHtml(c, state.tools);
   const use = document.getElementById("tl-engine-use");
-  if (use) use.innerHTML = state.runMode === "local"
-    ? "<span class='tl-tag'>Not in use</span> Your run engine is Local tools; switch to Container in the Run menu to use this image."
+  if (use) use.innerHTML = nativeEngine(state.runMode)
+    ? "<span class='tl-tag'>Not in use</span> Your run engine is " + engineLabel(state.runMode) + "; switch to Container in the Run menu to use this image."
     : "<span class='tl-tag is-on'>In use</span> Every run uses this engine and image.";
   if (!root) return;
 
@@ -1285,7 +1295,7 @@ export function paintLocalToolsGrid(info) {
   // can't deliver.
   const cont = (info && info.container) || {};
   const contReady = !!(cont.ready && cont.image_present);
-  const local = state.runMode === "local";
+  const local = nativeEngine(state.runMode);
   let found = 0, total = 0;
   for (const t of (info.tools || [])) {
     if (RECOMMENDED_KEYS.has(t.key)) continue;
@@ -1703,13 +1713,13 @@ function paintToolBar(info) {
   const missing = info.tools.filter((t) => !t.installed && t.category !== "core").length;
   // With the Container engine every EDA tool ships in the image, so missing
   // native installs aren't a problem worth a badge; only flag them for Local.
-  const matters = state.runMode === "local" && missing > 0;
+  const matters = nativeEngine(state.runMode) && missing > 0;
   icon.hidden = !matters;
   icon.textContent = missing.toString();
   icon.classList.remove("badge-pass", "badge-fail");
   if (matters) icon.classList.add("badge-fail");
   const btn = document.getElementById("tools-icon");
-  if (btn) btn.dataset.tip = matters ? missing + " native tool" + (missing === 1 ? "" : "s") + " missing for Local tools" : "Tools and PDKs";
+  if (btn) btn.dataset.tip = matters ? missing + " native tool" + (missing === 1 ? "" : "s") + " missing for " + engineLabel(state.runMode) : "Tools and PDKs";
 }
 
 function buttonHtml(t, { inContainer = false } = {}) {
@@ -1724,7 +1734,7 @@ function buttonHtml(t, { inContainer = false } = {}) {
   if (Array.isArray(t.install_recipe) || t.install_recipe) {
     // When the container copy already covers the tool, the native install is an
     // extra, not a requirement — label it so.
-    return act(inContainer ? "Install locally" : "Install", "install-btn", "data-key='" + t.key + "'", { primary: !inContainer && state.runMode === "local" });
+    return act(inContainer ? "Install locally" : "Install", "install-btn", "data-key='" + t.key + "'", { primary: !inContainer && nativeEngine(state.runMode) });
   }
   return "<span class='tl-act tl-act-none' title='" + esc(t.install_recipe || "manual install") + "'>Manual install</span>";
 }

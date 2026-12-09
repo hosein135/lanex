@@ -764,7 +764,7 @@ def _strategies_for(env: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 # ---- Pinned Python packages ----
 # LanEx is tested against exact versions (pyproject pins librelane and ciel;
-# windows/setup/constraints.txt pins the whole tree). A Tools-page pip install
+# lanex/data/constraints.txt pins the whole tree). A Tools-page pip install
 # must install those, never "whatever PyPI has today": an unpinned
 # `pip install --upgrade librelane` moved the flow to a LibreLane this release
 # was never tested with, and with it the container image.
@@ -776,9 +776,7 @@ def pip_constraints_file() -> Optional[str]:
     """The constraints file Tools-page pip installs use, or None.
 
     First found of: ``$LANEX_PIP_CONSTRAINT``; ``$LANEX_HOME/constraints.txt``;
-    the copy shipped in the package (``lanex/data/constraints.txt``, kept equal
-    to ``windows/setup/constraints.txt`` by a test); a source checkout's
-    ``windows/setup/constraints.txt``. A file is only used when it pins
+    the copy shipped in the package (``lanex/data/constraints.txt``). A file is only used when it pins
     librelane (a truncated download must not unpin everything)."""
     cands: List[Path] = []
     env = os.environ.get("LANEX_PIP_CONSTRAINT")
@@ -791,7 +789,6 @@ def pip_constraints_file() -> Optional[str]:
         pass
     pkg = Path(__file__).resolve().parents[1]
     cands.append(pkg / "data" / _CONSTRAINTS_NAME)
-    cands.append(pkg.parent / "windows" / "setup" / _CONSTRAINTS_NAME)
     for c in cands:
         try:
             if c.is_file() and re.search(r"(?m)^librelane==", c.read_text(encoding="utf-8")):
@@ -1653,8 +1650,7 @@ _APT_STALE_INDEX_MARKERS = (
 def _apt_index_empty() -> bool:
     """True when apt holds no package lists at all.
 
-    The Windows appliance ships this way on purpose: the image bake deletes
-    ``/var/lib/apt/lists/*`` (windows/provision/provision.sh) because it is a
+    A baked image can ship with ``/var/lib/apt/lists/*`` deleted because it is a
     cache that regenerates on demand — but nothing was regenerating it, so the
     first ``apt-get install`` inside a fresh appliance died with "Unable to
     locate package build-essential" and the user was handed a manual command for
@@ -1681,8 +1677,7 @@ def _apt_install(packages: List[str], *, label: str, key: str) -> Dict[str, Any]
     # Already root (a container base, the appliance's own provisioning): don't
     # demand a sudo binary that a minimal image may not even carry.
     root = getattr(os, "geteuid", lambda: 1)() == 0
-    # Two things this install has that a hand-typed one doesn't need, both copied
-    # from windows/provision/provision.sh because it learned them the hard way:
+    # Two things this install has that a hand-typed one doesn't need:
     #
     #  * DEBIAN_FRONTEND=noninteractive — nothing here is attached to a terminal
     #    (stdout is a log file), so a debconf prompt from a package pulled in as a
@@ -2974,7 +2969,7 @@ _PDK_PERMANENT_FAILURES = (
 # ciel's PDK download survives a slow line, in every Python of the venv. It
 # applies when httpx is first imported (a meta-path hook), not at every
 # interpreter start: importing httpx up front cost each process ~65 ms. The
-# same line is written by windows/provision/provision.sh and scripts/install.sh.
+# same line is written by scripts/install.sh.
 _HTTPX_TIMEOUT_PTH = (
     'import sys; exec("class _LanexHttpxTimeout:\\n @staticmethod\\n'
     ' def find_spec(name, path=None, target=None):\\n  if name != \'httpx\':\\n   return None\\n'

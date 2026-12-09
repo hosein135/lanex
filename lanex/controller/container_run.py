@@ -224,7 +224,7 @@ def image_ref() -> str:
 
 
 # Multi-arch index digests (amd64 + arm64) of the images LanEx releases are
-# tested against; same value as windows/setup/build-manifest.json "image".
+# tested against.
 _KNOWN_IMAGE_DIGESTS = {
     "3.0.4": "sha256:eab07a50fa9ae481f631d904bd9fbaa99752c587fdbddb7c8cf2ac04208eecd9",
 }

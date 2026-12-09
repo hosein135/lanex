@@ -19,8 +19,7 @@
 * .lyp parsing for gf180mcu, whose layer names live only in the source;
 * layer groups and stacking order for gf180 and IHP names;
 * the PDK's KLayout 2.5D stack as a fallback;
-* the viewer display environment on every launch path (manual console,
-  container, the appliance's shell profile).
+* the viewer display environment on the manual console and container launches.
 """
 
 import json
@@ -31,8 +30,6 @@ import pytest
 
 from lanex.controller import container_tools, desktop, platform_env
 from lanex.controller import layoutview as lv
-
-REPO = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
@@ -370,8 +367,3 @@ def test_container_viewers_skip_qt_glx_like_the_native_path(monkeypatch):
     assert "QT_XCB_GL_INTEGRATION=none" not in container_tools._x11_flags()
 
 
-def test_appliance_shell_profile_forces_software_gl():
-    provision = (REPO / "windows/provision/provision.sh").read_text(encoding="utf-8")
-    profile = provision[provision.index("cat > /etc/profile.d/lanex-wslg.sh"):provision.index("chmod 0644 /etc/profile.d/lanex-wslg.sh")]
-    for var in ("LIBGL_ALWAYS_SOFTWARE", "GALLIUM_DRIVER", "QT_XCB_GL_INTEGRATION", "LANEX_HW_GL"):
-        assert var in profile

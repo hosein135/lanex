@@ -20,9 +20,9 @@ export const PREFS = [
     hint: "Tighter rows and controls, to fit more on screen." },
 
   // ---- Runs
-  { id: "engine", key: "ll.runMode", group: "Runs", label: "Engine", type: "choice", def: "container",
-    options: [["container", "Container"], ["local", "Local tools"]],
-    hint: "Container uses the EDA tools in LibreLane's image. Local tools uses the ones installed on this machine." },
+  { id: "engine", key: "ll.runMode", group: "Runs", label: "Engine", type: "choice", def: "nix",
+    options: [["nix", "Nix"], ["container", "Container"], ["local", "Local tools"]],
+    hint: "Nix uses the pinned Nix 2.28.5 shell. Container uses LibreLane's image. Local tools uses whatever is already installed." },
   { id: "showFlow", key: "ll.showFlowOnRun", group: "Runs", label: "Show Flow when a run starts", type: "bool", def: "1", on: "1", off: "0",
     hint: "Otherwise you stay on the page you are on." },
   // On by default: runs take 5 to 60 minutes. The browser asks for permission

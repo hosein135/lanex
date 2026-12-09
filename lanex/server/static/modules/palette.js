@@ -65,7 +65,7 @@ function actions() {
     A("stop", "Stop the run", "Run", "stop", () => click("btn-cancel")),
     A("resume", "Resume / next step", "Run", "play", () => click("btn-resume")),
     A("preflight", "Check my setup (preflight)", "Setup", "check", () => click("btn-preflight")),
-    A("runmode", "Switch run engine (Container / Local tools)", "Run menu", "refresh", () => toggleRunMode()),
+    A("runmode", "Switch run engine (Nix / Container / Local tools)", "Run menu", "refresh", () => toggleRunMode()),
     A("sweep", "Sweep settings (design-space exploration)", "Runs", "beaker", () => tab("dse")),
     A("console", "Open the Console", "Console", "command", () => consoleTab(), "Ctrl `"),
     A("console-cmd", "Show the command the next run will execute", "Console › Command", "command", () => consoleTab("command")),

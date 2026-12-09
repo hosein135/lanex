@@ -1,0 +1,17 @@
+.jy-rail { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; padding: 0; margin: 0 0 12px; }
+.jy-rail button { border: 1px solid var(--line, #334); background: transparent; color: inherit; border-radius: 999px; padding: 4px 10px; }
+.jy-rail button.is-on { background: #1d4ed8; color: #fff; border-color: #1d4ed8; }
+.jy-rail button:disabled { opacity: 0.4; }
+.jy-body { display: flex; flex-direction: column; gap: 10px; max-width: 920px; }
+.jy-body h2 { margin: 0; }
+.jy-row, .jy-skills { display: flex; flex-wrap: wrap; gap: 8px; }
+.jy-body label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.jy-body textarea, .jy-body input, .jy-body select { font: inherit; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line, #334); background: var(--panel, #0f172a); color: inherit; }
+.jy-symbols { display: flex; flex-wrap: wrap; gap: 12px; }
+.jy-symbols figure { margin: 0; }
+.jy-svg { width: 100%; max-width: 720px; background: #020617; border: 1px solid #1e293b; border-radius: 8px; }
+.jy-bad { color: #f87171; }
+.jy-logic { margin: 0 0 12px; padding: 8px 12px; border: 1px solid #34d399; border-radius: 8px; background: var(--panel, #0f172a); }
+#sec-guide { padding: 16px 20px 40px; }
+.jy-waves { min-height: 280px; margin: 12px 0; border: 1px solid var(--line, #334155); border-radius: 8px; overflow: hidden; }
+.jy-waves:empty { display: none; }

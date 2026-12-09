@@ -415,6 +415,13 @@ export const api = {
   // One file as the raw request body, streamed to the project's upload folder
   // (a macro GDS is often hundreds of MB: base64 inside JSON stopped at about
   // 7.5 MB). Resolves {upload_id, filename, size}; a save then names the id.
+  journeyState: () => _fetch("/api/journey/state"),
+  journey: (name, payload, timeout) =>
+    _fetch("/api/journey/" + encodeURIComponent(name), {
+      method: "POST",
+      body: JSON.stringify(payload || {}),
+      timeout: timeout || 30000,
+    }),
   upload: (file, designDir) => {
     if (file.size > UPLOAD_MAX_BYTES) {
       const err = new Error(file.name + " is " + Math.round(file.size / 1048576) + " MiB; LanEx takes files up to " +

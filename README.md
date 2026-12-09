@@ -9,6 +9,7 @@
 ### Take Verilog all the way to silicon — without living in a terminal.
 
 A cockpit &amp; IDE for the [**LibreLane**](https://github.com/librelane/librelane) RTL&nbsp;→&nbsp;GDSII chip flow.
+The default engine is a pinned Nix shell ([docs/nix.md](docs/nix.md)); the Guide tab walks PDK, an MCP provider, Verilog, simulation, design, the flow, layout, and a shuttle harness.
 
 <br>
 
@@ -42,19 +43,6 @@ A cockpit &amp; IDE for the [**LibreLane**](https://github.com/librelane/librela
 
 ## Install
 
-### Windows
-
-<a href="https://github.com/lanex-eda/lanex/releases/latest/download/LanEx-Setup.exe"><img src="https://img.shields.io/badge/Download-LanEx--Setup.exe-2f6fe0?style=for-the-badge&logo=windows&logoColor=white" alt="Download LanEx-Setup.exe"></a>
-
-1. Run **LanEx-Setup.exe**, accept the license and click **Install**.
-2. If Windows asks to restart, let it. Setup carries on after you sign in.
-3. Click **Finish**. LanEx opens.
-
-<sub>Windows 11, or Windows 10 22H2 · 64-bit · 6 GB memory (8 GB recommended) · 22 GB free disk · about 15 to 18 minutes</sub>
-
-> [!TIP]
-> If Windows says "Windows protected your PC", click **More info**, then **Run anyway**. The installer isn't code-signed yet.
-
 ### Linux and macOS
 
 ```bash
@@ -63,7 +51,7 @@ curl -fsSL https://raw.githubusercontent.com/lanex-eda/lanex/main/scripts/instal
 
 Then run `lanex`.
 
-<sub>Ubuntu · Debian · Fedora · Arch · openSUSE · macOS 13+ · WSL2</sub>
+<sub>Ubuntu · Debian · Fedora · Arch · openSUSE · macOS 13+</sub>
 
 <details>
 <summary><b>More install options</b></summary>
@@ -83,7 +71,7 @@ curl -fsSL https://raw.githubusercontent.com/lanex-eda/lanex/main/scripts/instal
 | `minimal` | The app only |
 | `complete` | Every tool and PDK |
 
-Running the installer again upgrades LanEx in place. On Windows, LanEx lives in its own WSL environment and leaves your other distros alone, and uninstalling keeps your projects.
+Running the installer again upgrades LanEx in place. Uninstalling keeps your projects.
 
 Manual installs, updating, uninstalling and troubleshooting: **[install guide](docs/INSTALL.md)**.
 
@@ -196,7 +184,7 @@ LanEx is plain Python with no web framework and no build step.
 ```bash
 git clone https://github.com/lanex-eda/lanex && cd lanex
 python3 -m venv .venv && . .venv/bin/activate
-pip install -c windows/setup/constraints.txt -e . pytest
+pip install -c lanex/data/constraints.txt -e . pytest
 lanex                                  # run it
 python -m pytest lanex/tests -q        # run the tests
 ```
@@ -213,7 +201,7 @@ The golden-run corpus fails the build if a displayed number stops matching the t
 
 </details>
 
-Found a bug or have an idea? Open an [issue](https://github.com/lanex-eda/lanex/issues). For Windows install problems, use the **Windows install problem** form.
+Found a bug or have an idea? Open an [issue](https://github.com/lanex-eda/lanex/issues).
 
 ## License
 

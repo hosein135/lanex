@@ -23,6 +23,7 @@ import * as ctx from "./context.js";
 import { mountRunBar } from "./runbar.js";
 import { STAGES as FLOW_STAGES } from "./flowstages.js";
 import { LayoutCanvas, fmtUm, niceLength } from "./layoutcanvas.js";
+import { cellLogic, openCellInSchematic } from "./journey.js";
 import { Layout3D, fmtHeight, fmtSpread } from "./layout3d.js";
 import { setRunFilesTag } from "./runfiles.js";
 import { toolRoutes, launchTool } from "./layouttools.js";
@@ -1038,6 +1039,7 @@ function showInspector(sx, sy) {
         "<button class='btn btn-ghost btn-sm' data-in='hl'>Highlight all " + (kind && kind.count ? kind.count : "") + "</button>" +
         "<button class='btn btn-ghost btn-sm' data-in='zoom'>Zoom to cell</button>" +
         (libOf(cell) ? "<button class='btn btn-ghost btn-sm' data-in='lib' title='Pins, timing and power of this cell in the PDK library'>In Cells " + icon("chevron", { size: 12 }) + "</button>" : "") +
+        (cellLogic(cell) ? "<button class='btn btn-ghost btn-sm' data-in='sch' title='The logic this cell implements'>In Schematic " + icon("chevron", { size: 12 }) + "</button>" : "") +
         "</div></div>" : "<p class='lx-in-row'><span>In</span><b>top level (" + esc(S.info.top) + ")</b></p>") +
       (others.length ? "<p class='lx-in-also'>Also here: " + others.map(esc).join(", ") + "</p>" : "");
   }
@@ -1061,7 +1063,7 @@ function onInspectClick(e) {
   else if (b.dataset.in === "lib") {
     const pdk = S.src && S.src.pdk, scl = S.src && (S.src.scl || libOf(h.cell));
     import("./cells.js").then((m) => m.openCell(h.cell, { pdk, scl })).catch(() => toast.show("The Cells tab couldn't open.", "warn"));
-  }
+  } else if (b.dataset.in === "sch") openCellInSchematic(h.cell);
 }
 
 function hideInspector() { const el = $("lx-inspect"); if (el) el.hidden = true; }

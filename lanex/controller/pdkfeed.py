@@ -4,8 +4,8 @@
 
 ciel 2.6.1 downloads each PDK tarball in one request, keeps nothing when the
 connection drops, and checks no hash. When LanEx knows the SHA-256 of every
-asset of the pinned version (``windows/setup/pdk-assets.json``, carried in the
-Windows build manifest and copied to ``~/.lanex/pdk-assets.json``), it
+asset of the pinned version (``lanex/data/pdk-assets.json``, copied to
+``~/.lanex/pdk-assets.json`` by the installer), it
 downloads the assets itself instead:
 
 * our own copy first (a GitHub release of this repository), the upstream

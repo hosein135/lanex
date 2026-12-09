@@ -103,6 +103,9 @@ def _toolchain_provenance(run_mode: Optional[str]) -> Dict[str, Any]:
         tc["lanex_version"] = _lanex_version.get_version()
     except Exception:
         tc["lanex_version"] = "unknown"
+    if run_mode == "nix":
+        tc["nix"] = "2.28.5"
+        tc["nixpkgs"] = "nixos-25.05"
     if (run_mode or "local") == "container":
         # The image tag is version-pinned to the installed librelane, so it names
         # the exact tool set the flow ran inside (container_run.image_ref()).
@@ -566,7 +569,12 @@ class FlowRunner:
                 return {"ok": False, "reason": "already running"}
             self._reset()
             self._running = True
-            self._run_mode = "container" if run_mode == "container" else "local"
+            if run_mode == "container":
+                self._run_mode = "container"
+            elif run_mode == "nix":
+                self._run_mode = "nix"
+            else:
+                self._run_mode = "local"
             self._flow_name = flow_name
             self._gui_meta = dict(gui_meta) if gui_meta else None
             # Step-by-step works in BOTH modes: local pauses the in-process flow

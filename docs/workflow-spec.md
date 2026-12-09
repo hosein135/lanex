@@ -1292,12 +1292,8 @@ notes are in `installer-workspace/START-HERE.md`. Beyond that:
   virtualization and for too little disk. Also run (on c13 to c16): a 3-minute sleep,
   closing Setup halfway, "remove for good".
 - **Frozen.** Ubuntu packages from a dated snapshot (`snapshot.ubuntu.com`, 20261023),
-  Docker from Ubuntu, the Python packages from `windows/setup/requirements.lock`
-  (29 wheels, every hash, `pip --require-hashes --no-deps`), the LibreLane image by
-  digest, the Ubuntu WSL image and every PDK file by SHA-256 with LanEx's own copy first
-  (`scripts/mirror_deps.py`, release `deps-v1`, prepared but not uploaded) and the
-  original second. `.github/workflows/dependency-watch.yml` opens an issue monthly when
-  something pinned moves or disappears (not enabled: needs a push).
+  Docker from Ubuntu, the Python packages from `lanex/data/constraints.txt`,
+  the LibreLane image by digest, and every PDK file by SHA-256.
 - **What the VMs found** (each fixed and rechecked; the audit's section 7 lists them
   with commits): WSL on 24H2+ needs its app, not only the features; a 32-bit helper; a
   hidden `wsl --version` that waited for a key; Windows 10's first WSL start after the

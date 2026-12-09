@@ -314,12 +314,11 @@ export function hashTab(hash = location.hash) {
   return null;
 }
 
-// The first page as one history entry the rest build on: Setup for a bare
-// address (spec decision 6), or the page a #tab address names (a reload on
-// #ide stays on the IDE).
+// The first page as one history entry the rest build on: Guide for a bare
+// address, or the page a #tab address names (a reload on #ide stays on the IDE).
 export function bootTab() {
   const t = hashTab();
-  return t && document.getElementById("sec-" + t) ? t : "setup";
+  return t && document.getElementById("sec-" + t) ? t : "guide";
 }
 
 export function startAt(tab) {

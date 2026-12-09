@@ -1,8 +1,9 @@
 // runmode.js — pick the engine the flow runs on.
 //
-//   • Container (recommended): shells out to `librelane --dockerized`. Every EDA
-//     tool ships in the version-matched image, so the host only needs Docker or
-//     Podman — no native openroad/magic/netgen installs.
+//   • Nix (default): the same in-process flow, started from scripts/run-lanex-nix.sh
+//     so the tools come from Nix 2.28.5 and the pinned nixpkgs.
+//   • Container: shells out to `librelane --dockerized`. Every EDA tool ships in
+//     the version-matched image, so the host only needs Docker or Podman.
 //   • Local tools: drives LibreLane in-process against tools already on PATH.
 //
 // Step-by-step works in both modes: locally the in-process flow pauses between
@@ -15,18 +16,21 @@ import { state } from "./state.js";
 const KEY = "ll.runMode";
 
 export function getRunMode() {
-  return state.runMode === "local" ? "local" : "container";
+  if (state.runMode === "local" || state.runMode === "nix" || state.runMode === "container") return state.runMode;
+  return "nix";
 }
 
 export function setRunMode(mode) {
-  const m = mode === "local" ? "local" : "container";
+  const m = mode === "local" || mode === "nix" || mode === "container" ? mode : "nix";
   state.runMode = m;
   try { localStorage.setItem(KEY, m); } catch (_e) {}
   paint();
 }
 
 export function toggleRunMode() {
-  setRunMode(getRunMode() === "container" ? "local" : "container");
+  const order = ["nix", "container", "local"];
+  const i = order.indexOf(getRunMode());
+  setRunMode(order[(i + 1) % order.length]);
 }
 
 function paint() {
@@ -51,7 +55,7 @@ function paint() {
 export function setupRunMode() {
   try {
     const saved = localStorage.getItem(KEY);
-    if (saved === "local" || saved === "container") state.runMode = saved;
+    if (saved === "local" || saved === "container" || saved === "nix") state.runMode = saved;
   } catch (_e) {}
   document.querySelectorAll(".engine-btn").forEach((btn) => {
     btn.addEventListener("click", () => setRunMode(btn.dataset.runmode));

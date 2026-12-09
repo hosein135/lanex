@@ -1,17 +1,8 @@
 # Installing LanEx
 
-Everything about getting LanEx onto a machine: the one-click Windows installer,
-the one-line Linux/macOS installer, per-distro manual steps, updating,
-uninstalling, and what to do when something goes wrong.
+LanEx installs on Linux and macOS with one command. This page is the long version of the [README](../README.md#install).
 
-The short version lives in the [README](../README.md#install). This page is the
-long version.
-
-- [Windows — the installer](#windows)
-  - [What it actually does, and where things live](#windows-details)
-  - [Turning on virtualization (BIOS/UEFI)](#enable-virtualization)
-  - [The manual Windows path (your own WSL distro)](#windows-manual)
-- [Linux, macOS, and WSL you manage yourself](#linux-macos-and-wsl-you-manage-yourself)
+- [Linux and macOS](#linux-and-macos)
   - [Easiest — one command](#easiest--one-command-that-just-works-start-here-if-unsure)
   - [Manual install per distro](#manual-install--pick-the-row-that-matches-your-machine)
   - [After installing — the Tools tab](#after-installing--the-tools-tab-finishes-the-job)
@@ -22,299 +13,7 @@ long version.
 
 ---
 
-<a id="windows"></a>
-
-## Windows — the installer
-
-Download **LanEx-Setup.exe** from the
-[Releases page](https://github.com/lanex-eda/lanex/releases), run it, and
-click through five pages: **Welcome → License → Configure → Installing →
-Finished**. Setup runs in your own Windows account. If WSL is not on yet,
-Windows asks for administrator permission (once on Windows 11; twice on
-Windows 10, the second time for "Host Process for Windows Services", which
-installs WSL) and needs **one restart**. After you sign in again, Setup opens
-by itself and asks you to click **Install** once more; your choices are kept.
-
-**Requirements:** a 64-bit (x64) PC with Windows 11, or Windows 10 22H2 with
-its updates (build 19045.2311 or newer; Setup says so if Windows Update is
-needed first). Home, Pro and Enterprise all work. **A PC with at least 6 GB of
-memory** (Setup checks that Windows reports at least 5 GB usable, and warns
-below 7 GB usable; a PC with 8 GB or more is recommended) and about **22 GB
-free** on C: for the Recommended setup (the Configure page shows the exact
-figure for your choice).
-Virtualization must be on in the PC's firmware (almost always is; see
-[below](#enable-virtualization)). ARM64 PCs are not supported, even with x64
-emulation. In a virtual machine, the host must allow nested virtualization.
-
-**Measured on a clean 2-core, 8 GB virtual machine** (Recommended setup):
-
-| | Windows 11 | Windows 10 |
-|---|---|---|
-| Time from Install to "Ready to design", including the restart | 15 to 18 min | 17 to 18 min |
-| Downloaded | 2.35 GB | 2.35 GB |
-| Disk used afterwards | 13.9 GB | 13.9 GB |
-
-The download is: Ubuntu 24.04 for WSL (374 MB), Ubuntu packages (126 MB),
-Python packages (46 MB), the LibreLane tool image (1.48 GB) and the SKY130
-files the starter libraries need (323 MB). On a slower connection, add the
-download time.
-
-**The profiles** on the Configure page: **Recommended** (Docker, the LibreLane
-image, Verilator, Icarus Verilog, Graphviz, GTKWave, GDS3D and SKY130A with
-its starter libraries: everything the examples need), **Custom** (pick tools,
-PDK families and variants), **Minimal** (LanEx only; add tools and PDKs later
-from the Tools tab) and **Complete** (every supported tool and PDK: SKY130A
-and B, GF180MCU D and IHP SG13G2, about 6 GB to download).
-
-> **"Windows protected your PC"?** The installer is not code-signed yet, so
-> Windows SmartScreen shows a blue warning for it. It warns about any new
-> publisher; it did not find anything. Click **More info**, then **Run
-> anyway**. To check the file first, compare its SHA-256 with the one on the
-> release page: in PowerShell, `Get-FileHash .\LanEx-Setup.exe`.
-
-**If something goes wrong,** every message Setup shows names its log:
-`%LOCALAPPDATA%\LanEx\logs\install.log` (paste that into Explorer's address
-bar). Please attach it to a
-[Windows install issue](https://github.com/lanex-eda/lanex/issues/new?template=windows-install.yml).
-Setup never leaves a half-installed LanEx behind: it stops with the reason and
-the next step, and running it again carries on from what is already verified.
-
-<a id="windows-details"></a>
-
-### What it actually does, and where things live
-
-LanEx, LibreLane and every EDA tool in the flow (OpenROAD, Yosys, Magic,
-KLayout) are Linux programs, so on Windows LanEx runs inside **WSL 2**, in a
-private Linux environment of its own. In order:
-
-1. **Checks this PC**: x64, Windows build and updates, memory, free disk,
-   virtualization (including inside a VM), a policy that blocks WSL, and
-   whether WSL is installed and current. Anything it cannot fix stops here,
-   before anything changes, with a plain reason and the next step.
-2. **Turns on WSL** if needed: the Virtual Machine Platform and Windows
-   Subsystem for Linux features and the WSL app. This is the only part that
-   needs administrator permission. Before the restart, Setup keeps a copy of
-   itself and your choices and registers itself to open again after you sign
-   in; **Continue LanEx Setup** in the Start menu does the same by hand.
-3. **Checks every download server** through your Windows proxy settings, so a
-   blocked host is named up front instead of failing an hour in.
-4. **Downloads Ubuntu 24.04 for WSL** (Canonical's image) from LanEx's own
-   copy first and Ubuntu's servers second, resumes after a dropped connection,
-   and imports it only if its SHA-256 matches the one built into Setup.
-5. **Imports it as a private distro named `lanex`** with `wsl --import`, the
-   way Docker Desktop and Rancher Desktop do it: no Microsoft Store, no Ubuntu
-   first-run screen. If you already have a distro called `lanex`, Setup leaves
-   it alone and names its own `lanex-` plus eight characters instead; the name
-   it used is recorded in `%LOCALAPPDATA%\LanEx\installer-state.json`
-   (see [Uninstalling](#windows-uninstall)).
-6. **Provisions it** from fixed sources: Ubuntu packages from a dated Ubuntu
-   archive snapshot, Docker from Ubuntu, and Python packages from a lock file
-   where every file is pinned by hash. LanEx itself is installed with the same
-   [`scripts/install.sh`](../scripts/install.sh) Linux users run.
-7. **Installs and verifies what you chose**: the tools, the LibreLane image
-   (pulled by digest), and the PDK files (each one SHA-256 checked, from
-   LanEx's copy first). Setup only says "Ready to design" after every chosen
-   part passes its own check. Cancel stops cleanly; running Setup again reuses
-   everything already verified.
-8. **Creates the Start-menu entries**: **LanEx**, **LanEx Project Files** (the
-   folder your designs are in), **Repair LanEx** and **Uninstall or remove
-   LanEx**, plus a desktop shortcut if you leave its box ticked on the last page.
-
-### Unattended Windows setup
-
-Use Inno Setup's `/SILENT` or `/VERYSILENT` with
-`/NORESTART /RESTARTEXITCODE=8`. The explicit restart exit-code option is
-required because Inno Setup otherwise returns `0` after a successful install
-that needs a restart. LanEx-specific selection flags are:
-
-- `/PROFILE=recommended` (default), `/PROFILE=complete`, or `/PROFILE=minimal`.
-- `/SELECTIONS=C:\path\lanex-selections.json` for custom choices. The JSON is
-  validated against the exact bundled catalog; unknown tools, PDKs, libraries,
-  or conflicting variants fail before WSL is changed.
-- `/ALLOWWSLUPDATE=1` explicitly permits a required machine-wide WSL runtime
-  update. Without it, silent setup stops with recovery guidance.
-- `/DESKTOPSHORTCUT=0` leaves out the desktop shortcut (a silent install makes
-  one by default, like the ticked box on the wizard's last page).
-
-Selection files contain either the choices object or `{ "choices": { ... } }`.
-Supported fields are `profile`, `engine` (`docker`, `podman`, or `none`),
-`image`, `nativeTools`, `pdks`, and `libraries`. Use the wizard to create normal
-choices; selection files are primarily for managed deployment.
-
-Exit status follows Inno Setup: `0` means selected readiness passed; `8` means
-a restart is required when `/RESTARTEXITCODE=8` is supplied; initialization
-errors return `1`; pre-install failure or cooperative cancellation returns a
-nonzero status (normally `7`). The owner
-state at `%LOCALAPPDATA%\LanEx\installer-state.json` distinguishes `failed`,
-`cancelled`, `restart-required`, and `ready`; automation must require `ready`
-rather than treating an arbitrary zero from a child process as success. Silent
-mode never waits for a hidden Retry or WSL-update confirmation.
-
-**What it touches, and what it does not:**
-
-| | |
-|---|---|
-| ✅ Turns on Virtual Machine Platform and Windows Subsystem for Linux, installs the WSL app | only if they are off or missing |
-| ✅ Creates one new WSL distro called `lanex` (`lanex-` plus eight characters if you already have a `lanex`) | entirely its own |
-| ✅ Writes to `%LOCALAPPDATA%\LanEx`, `%LOCALAPPDATA%\Programs\LanEx` and `%USERPROFILE%\LanEx-Projects` | user-owned |
-| ❌ Your existing WSL distros | never started, stopped, changed or made default (tested: a stock Ubuntu with a file in it, before and after) |
-| ❌ Your Python, your PATH, your registry beyond the standard uninstall entry | untouched |
-| ❌ Docker Desktop | not needed and not installed; Docker lives *inside* the LanEx distro |
-
-**Where things live:**
-
-| What | Where |
-|---|---|
-| **Your designs and run results** | `%USERPROFILE%\LanEx-Projects` (the *LanEx Project Files* shortcut). If your Windows user folder has a space in its name, inside the LanEx environment instead: `\\wsl.localhost\lanex\home\lanex\lanex-projects` (with your environment's name in place of the first `lanex`) |
-| The launcher (`LanEx.exe`) | `%LOCALAPPDATA%\Programs\LanEx` |
-| The Linux environment's virtual disk (tools, PDKs) | `%LOCALAPPDATA%\LanEx\appliance\distro` |
-| Setup's own copy and the download cache | `%LOCALAPPDATA%\LanEx\installer-cache` |
-| Setup and launcher logs: **ask for these first when something is wrong** | `%LOCALAPPDATA%\LanEx\logs` |
-| The app window's browser profile | `%LOCALAPPDATA%\LanEx\app-profile` |
-| Backups made when uninstalling | `%LOCALAPPDATA%\LanEx\backups` (yours: uninstalling never deletes them) |
-| Which WSL distro is LanEx's | `%LOCALAPPDATA%\LanEx\installer-state.json`, under `appliance.name` |
-
-**The tray icon** is the launcher's entire interface: **Open LanEx** re-opens the
-window, **Open project files** opens the folder above, **Open LanEx shell** gives
-you a terminal *inside* the environment (see below), **Quit LanEx** stops the
-server and shuts the Linux environment down.
-
-**Closing the LanEx window quits LanEx**, the same as **Quit LanEx**, so the Linux
-environment gives its memory and CPU back instead of idling in the tray. A
-reload never counts as a close. If quitting would interrupt something (a flow run,
-a sweep, a simulation, a download, a viewer such as KLayout or GTKWave still open,
-or a LanEx shell), LanEx lists it and asks first: **Yes** quits, **No** reopens the
-window. Your projects and finished runs are kept either way.
-
-**About that shell.** You should never need it. LanEx installs its own
-toolchains — including the compiler GDS3D is built with — and every supported
-action is a button in the cockpit; anything that tells you to open a terminal and
-run `sudo apt-get install …` is a bug in LanEx, not a step. The menu item exists
-for the case *past* that: a package LanEx has no button for, a `git clone` of
-your own. It opens in your projects folder, and closing it changes nothing.
-
-<a id="windows-uninstall"></a>
-
-**Uninstalling** (Start menu → LanEx (EDA) → **Uninstall or remove LanEx**, or
-Windows Settings → Apps → LanEx → Uninstall) asks one question first:
-
-- **Keep your projects, tools and PDKs (Yes, recommended):** removes the LanEx
-  app and its shortcuts and keeps everything else, so installing again takes
-  minutes and finds your projects. This is what most people want. The last
-  message lists what was kept, with the name of LanEx's environment.
-- **No**, then a second question: **back up** the LanEx environment to a file
-  (several GB, in `%LOCALAPPDATA%\LanEx\backups`) and remove only the app, or
-  **remove the LanEx environment for good**. That last choice asks once more,
-  listing what it deletes (the environment by its recorded name, with its tools,
-  PDKs and run results, the download cache and the logs) and what it keeps
-  (your projects, your earlier backups, your other WSL distros), and it cannot be
-  undone. It first checks that the environment is the one LanEx created; if it
-  cannot prove that, it deletes nothing.
-
-Either way, uninstalling never deletes `%USERPROFILE%\LanEx-Projects` or your
-backups, never touches your other WSL distros, and never turns Windows features
-off.
-
-**To remove what *Keep* left behind later**, the safe way is: install LanEx
-again (it reuses everything and takes a few minutes), then open **Uninstall or
-remove LanEx** and answer **No** twice.
-
-By hand, never assume the name `lanex`: if you already had a distro with that
-name, LanEx's is called `lanex-` plus eight characters, and `wsl --unregister`
-on the wrong name deletes *your* distro. Ask LanEx's own record for the name, in
-PowerShell:
-
-```powershell
-(Get-Content "$env:LOCALAPPDATA\LanEx\installer-state.json" -Raw | ConvertFrom-Json).appliance.name
-wsl -l -v
-```
-
-The first line prints the name LanEx recorded (the uninstall message shows it
-too); check that `wsl -l -v` lists it, then run `wsl --unregister` with exactly
-that name. That deletes the LanEx environment (tools, PDKs and anything stored
-inside it). Then delete the `appliance`, `installer-cache` and `logs` folders in
-`%LOCALAPPDATA%\LanEx` (the download cache and logs); keep `backups` unless you
-no longer want them. Delete `%USERPROFILE%\LanEx-Projects` yourself only if you
-no longer want your designs. WSL itself stays installed; to remove it too,
-uninstall *Windows Subsystem for Linux* from Settings → Apps.
-
-**Using a standard Windows account?** You can run Setup yourself. If the WSL
-features are off, an administrator can enter their credentials at the UAC
-prompt; Setup then returns to your account for the private distro, state,
-shortcuts and first launch. If company policy blocks WSL, Setup says so and
-stops: an administrator must allow it. You can also use the
-[manual path](#windows-manual) with a distro IT already provided.
-
-<a id="enable-virtualization"></a>
-
-### Turning on virtualization (BIOS/UEFI)
-
-If Setup says your computer's virtualization feature is switched off, WSL 2
-cannot run at all — no program can fix this from inside Windows, because it is a
-setting in your PC's own firmware. It is a one-time change.
-
-**1. Get into the firmware screen.** The reliable route, from Windows:
-
-> Settings → **System** → **Recovery** → **Advanced startup** → *Restart now* →
-> **Troubleshoot** → **Advanced options** → **UEFI Firmware Settings** →
-> *Restart*
-
-Or press the setup key immediately at power-on, before the Windows logo:
-
-| PC brand | Key |
-|---|---|
-| Dell | `F2` |
-| HP | `Esc`, then `F10` |
-| Lenovo | `F1` or `F2` (ThinkPad: `Enter` then `F1`; some models have a small **Novo** button) |
-| ASUS | `F2` or `Del` |
-| Acer | `F2` |
-| MSI / Gigabyte / ASRock | `Del` |
-| Samsung | `F2` |
-| Microsoft Surface | hold **Volume Up** while pressing **Power** |
-| Self-built | `Del` or `F2` |
-
-**2. Find the setting and enable it.** It is under a *CPU Configuration*,
-*Advanced*, or *Security* menu, and its name depends on your processor:
-
-- **Intel:** `Intel Virtualization Technology`, `Intel VT-x`, or just
-  `Virtualization Technology`
-- **AMD:** `SVM Mode`, `AMD-V`, or `Secure Virtual Machine`
-
-Set it to **Enabled**. (If you also see `VT-d` / `IOMMU`, leaving it alone is
-fine — WSL does not need it.)
-
-**3. Save and exit** (usually `F10`), let Windows boot, and run
-`LanEx-Setup.exe` again.
-
-If your PC is managed by an employer, this setting may be locked; that is a
-question for whoever manages it.
-
-<a id="windows-manual"></a>
-
-### The manual Windows path (your own WSL distro)
-
-If you already run WSL and would rather have LanEx inside *your* Ubuntu than in
-its own environment — or you don't have administrator rights and someone else
-set WSL up for you — skip the installer entirely:
-
-1. In your WSL terminal, run the
-   [one-line installer](#easiest--one-command-that-just-works-start-here-if-unsure)
-   below, exactly as a Linux user would.
-2. Launch with `lanex` from that terminal, or use the ready-made
-   [`Launch-LanEx.bat`](Launch-LanEx.bat) shortcut.
-
-The rules for wrapping LanEx in your own shortcut are not optional — a wrong
-launcher breaks the GUI viewers in a way that looks like a LanEx bug. They are
-written up in **[windows-manual.md](windows-manual.md)**, along with the
-Windows-specific troubleshooting.
-
-Trade-offs, honestly: you own the setup (Docker, systemd, the distro), LanEx
-shares a distro with your other work, and there is no Start-menu app or
-uninstaller. The installer exists precisely so nobody *has* to do this.
-
----
-
-## Linux, macOS, and WSL you manage yourself
+## Linux and macOS
 
 > **Recommended toolchain: pull the container image.** LibreLane publishes an
 > official image with **every EDA tool baked in at the exact versions the flow
@@ -324,14 +23,9 @@ uninstaller. The installer exists precisely so nobody *has* to do this.
 > tool installs are the advanced path; version-mismatch bugs (a system Yosys or
 > Magic too old/new for your LibreLane) simply can't happen with the image.
 
-**Supported platforms** (the same set LibreLane supports): Linux, macOS
+**Supported platforms** (the same set LibreLane supports): Linux and macOS
 (**13 Ventura or newer**, Intel and Apple Silicon alike — current Docker
-Desktop and podman's VM both need 13+), and Windows **via WSL2**. On Windows,
-do everything below inside a WSL2 Ubuntu terminal — LanEx and LibreLane are
-Linux programs there; the UI opens as a native Windows window automatically.
-(On Windows, [LanEx-Setup.exe](#windows) does all of this for you in its own
-isolated environment. This section is for people who want LanEx in a distro they
-manage themselves.)
+Desktop and podman's VM both need 13+).
 
 > **Prerequisites:** Python ≥ 3.10. Docker or Podman is recommended but
 > **optional** — LanEx can install an engine for you (you confirm the password
@@ -340,17 +34,17 @@ manage themselves.)
 ### Easiest — one command that just works (start here if unsure)
 
 New here, or you just want it running? This single line works on **any major
-Linux distro (Debian/Ubuntu, Fedora, Arch, openSUSE, …), inside WSL2 on
-Windows, and on macOS**. It detects your system, installs the packages a fresh
-machine is missing, installs LanEx with the same tested Python package versions
-Windows Setup ships, and puts the `lanex` command on your PATH. Safe to re-run;
-**a re-run also upgrades LanEx in place**.
+Linux distro (Debian/Ubuntu, Fedora, Arch, openSUSE, …) and on macOS**. It
+detects your system, installs the packages a fresh machine is missing, installs
+LanEx with the tested Python package versions in `lanex/data/constraints.txt`,
+and puts the `lanex` command on your PATH. Safe to re-run; **a re-run also
+upgrades LanEx in place**.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/lanex-eda/lanex/main/scripts/install.sh | bash
 ```
 
-In a terminal it opens an interactive installer with the Windows Setup's
+In a terminal it opens an interactive installer with these
 choices: **Recommended** (Docker, the version-matched LibreLane image pinned by
 digest, Verilator, Icarus Verilog, GTKWave, Graphviz, GDS3D and sky130A),
 **Custom** (pick the engine, each tool, each PDK and extra libraries),
@@ -384,7 +78,7 @@ LibreLane image if Docker or Podman is already there.
 | `LANEX_SKIP_PULL=1`, `LANEX_SKIP_GDS3D=1` | skip the image pre-pull / GDS3D in the plain (no profile) path |
 | `LANEX_NO_PIPX=1` | install into `~/.lanex/venv` instead of pipx |
 
-The tested package versions are `windows/setup/constraints.txt` at the same
+The tested package versions are `lanex/data/constraints.txt` at the same
 ref as the source. On Python 3.10 (Ubuntu 22.04) one of them needs 3.11, so the
 installer says so and falls back to the newest versions that fit.
 </details>
@@ -401,30 +95,6 @@ compilers and retries; …), so it lands on any supported machine. Don't prefix
 it with `sudo` — it asks for sudo itself only where needed, and refuses to run
 under `sudo` outright (that's how installs end up in root's home).
 
-<details>
-<summary><b>On Windows with no WSL yet? Two commands get you there.</b></summary>
-
-**Or don't:** [LanEx-Setup.exe](#windows) sets up WSL and its own private Ubuntu
-for you, with no username/password screen and a real uninstaller. Do the two
-commands below only if you specifically want your own general-purpose Ubuntu.
-
-LanEx (like LibreLane and every EDA tool it drives) is a Linux program; on
-Windows it runs inside **WSL2** — a one-time, built-in Windows feature:
-
-1. Open **PowerShell as Administrator** and run:
-
-   ```powershell
-   wsl --install -d Ubuntu-24.04
-   ```
-
-2. **Reboot** when asked. On the first start of the new "Ubuntu 24.04" app,
-   pick a username/password. Then, inside that Ubuntu terminal, run the
-   one-line installer above.
-
-Already have WSL but it's **WSL 1**? Upgrade the distro first (from
-PowerShell): `wsl --set-version Ubuntu-24.04 2` — Docker and the GUI viewers
-need WSL 2. Check with `wsl -l -v`.
-</details>
 
 Then launch the cockpit:
 
@@ -470,8 +140,8 @@ lanex
 (The [one-line installer](#easiest--one-command-that-just-works-start-here-if-unsure)
 runs these steps for you — plus fallbacks for machines where one of them
 fails — and upgrades on re-run. It also installs the exact Python package
-versions Windows Setup was tested with; to get those in any manual row, put
-`PIP_CONSTRAINT=https://raw.githubusercontent.com/lanex-eda/lanex/main/windows/setup/constraints.txt`
+versions this release was tested with; to get those in any manual row, put
+`PIP_CONSTRAINT=https://raw.githubusercontent.com/lanex-eda/lanex/main/lanex/data/constraints.txt`
 in front of the `pipx install` command. Python 3.11+ only: Ubuntu 22.04's 3.10
 can't take one of the pins.)
 
@@ -566,12 +236,6 @@ installed:
 <table>
 <tr><th align="left" width="235">How you installed</th><th align="left">Update command</th></tr>
 
-<tr><td><b>Windows installer</b></td>
-<td>Download the current <b>LanEx-Setup.exe</b> and run it. It finds the existing
-install and offers <b>Repair</b>, which updates LanEx inside the environment and
-<b>keeps your projects</b>. (The other option wipes the environment — the dialog
-says so.) Nothing else on your PC is touched either way.</td></tr>
-
 <tr><td><b>One-line installer</b></td>
 <td>Re-run the same line — it upgrades in place:<br>
 
@@ -579,8 +243,7 @@ says so.) Nothing else on your PC is touched either way.</td></tr>
 curl -fsSL https://raw.githubusercontent.com/lanex-eda/lanex/main/scripts/install.sh | bash
 ```
 
-(The older `install-wsl.sh` URL keeps working — it now runs the same universal
-installer.)</td></tr>
+</td></tr>
 
 <tr><td><b>pipx (from the repo tarball)</b></td>
 <td>
@@ -631,12 +294,6 @@ from the **Tools** tab (or `lanex --pull-image`) so the container stays in locks
 Check your installed version any time with `pipx list` (or `pip show lanex`).
 
 ### Uninstalling LanEx
-
-**Installed with LanEx-Setup.exe on Windows?** None of the layers below apply.
-Open **Uninstall or remove LanEx** in the Start menu (or Windows **Settings →
-Apps → Installed apps → LanEx → Uninstall**); what it keeps, what it can remove,
-and how to find the name of LanEx's environment before removing it by hand are
-in [Uninstalling on Windows](#windows-uninstall).
 
 **macOS and Linux: one command.**
 
@@ -796,10 +453,8 @@ Four known causes, all handled or handleable:
    `sudo apt-get install -y libgl1 libgl1-mesa-dri libegl1`
    (Fedora: `sudo dnf install mesa-dri-drivers`; Arch: `sudo pacman -S mesa`).
 2. **Non-interactive launch** — WSLg only brings up its GUI bridge for
-   interactive shells. Use the ready-made **[`Launch-LanEx.bat`](Launch-LanEx.bat)**
-   shortcut, or if you write your own, start LanEx with `bash -ic`, not `bash -c`,
-   in a **single** `wsl` command (a second `wsl` line can block the first from
-   ever running). Don't set `LANEX_HW_GL`/`LIBRELANE_GUI_WSL_HW_GL` in a WSL
+   interactive shells. Start LanEx with `bash -ic`, not `bash -c`.
+   Don't set `LANEX_HW_GL`/`LIBRELANE_GUI_WSL_HW_GL` in a WSL
    launcher unless your WSLg GPU bridge is known-healthy — it opts out of the
    safe software-GL default below and is what makes hardware GL deadlock on a
    poisoned bridge.

@@ -318,7 +318,7 @@ def h_scls(handler: Any) -> None:
 def h_pdk_ready(handler: Any) -> None:
     pdk = _query_param(handler.path, "pdk")
     scl = _query_param(handler.path, "scl")
-    run_mode = "container" if _query_param(handler.path, "run_mode") == "container" else "local"
+    run_mode = _coerce_run_mode(_query_param(handler.path, "run_mode"))
     if not pdk:
         _respond(handler, "missing pdk", 400)
         return
@@ -957,7 +957,7 @@ def h_preflight(handler: Any) -> None:
     """
     pdk = _query_param(handler.path, "pdk")
     scl = _query_param(handler.path, "scl")
-    run_mode = "container" if _query_param(handler.path, "run_mode") == "container" else "local"
+    run_mode = _coerce_run_mode(_query_param(handler.path, "run_mode"))
     design_dir = _get_active_design_dir()
 
     blockers: List[str] = []
@@ -1142,7 +1142,9 @@ def h_preflight(handler: Any) -> None:
             blockers.append(
                 "Missing tools: " + ", ".join(missing_tools) + " (see the Tools tab)."
             )
-        tools_block = {"ok": not missing_tools, "mode": "local", "tools": tool_rows, "missing": missing_tools}
+        tools_block = {"ok": not missing_tools, "mode": run_mode if run_mode == "nix" else "local", "tools": tool_rows, "missing": missing_tools}
+        if run_mode == "nix" and missing_tools:
+            blockers.append("Nix mode uses the tools in the Nix shell. Start LanEx with scripts/run-lanex-nix.sh (Nix 2.28.5).")
 
     # 4) Memory: a heads-up (never a blocker) when free memory looks too small
     #    for this design (its last run's biggest step, else a small-design rule).
@@ -1586,7 +1588,7 @@ def _start_run(body: Dict[str, Any], *, initial_state: Optional[str] = None,
         # PDK / SCL are construction-time options, not plain config variables.
         # The SPA folds the picker selection into ``overrides``; pull them back
         # out so they reach the Flow constructor as dedicated kwargs.
-        run_mode = "container" if body.get("run_mode") == "container" else "local"
+        run_mode = _coerce_run_mode(body.get("run_mode"))
         # Assemble everything that carries USER DATA into LibreLane through the
         # ONE shared helper (override cleaning that preserves 0/False, custom-cell
         # overrides, the hard-macro overlay). The DSE sweep path calls the exact
@@ -1823,7 +1825,7 @@ def h_cli_command(handler: Any) -> None:
     if config_file is None:
         _respond(handler, "no config.{json,yaml,tcl} in design directory", 400)
         return
-    run_mode = "container" if body.get("run_mode") == "container" else "local"
+    run_mode = _coerce_run_mode(body.get("run_mode"))
     # Assemble EXACTLY like a real run so the revealed command is faithful:
     # cleaned overrides + custom cells + macro overlay + picker sources (A3).
     asm = _assemble_overrides(design_dir, body)
@@ -3763,7 +3765,7 @@ def h_dse_start(handler: Any) -> None:
     if mismatch:
         _respond(handler, mismatch["message"], 409)
         return
-    run_mode = "container" if body.get("run_mode") == "container" else "local"
+    run_mode = _coerce_run_mode(body.get("run_mode"))
     # The flow every point runs: the config's meta.flow (with its substituted
     # steps), else Classic; a flow the request names wins; an unknown name is
     # refused, as for a plain Run (audit G12).
@@ -4015,7 +4017,7 @@ def h_lint(handler: Any) -> None:
     """
     from ..controller import lint
     body = getattr(handler, "_body", {})
-    run_mode = "container" if body.get("run_mode") == "container" else "local"
+    run_mode = _coerce_run_mode(body.get("run_mode"))
     design_dir = _get_active_design_dir()
     if not design_dir:
         _respond(handler, "no active design dir", 400)
@@ -4916,7 +4918,7 @@ def _fix_plan(body: Dict[str, Any]) -> Tuple[Any, int]:
     try:
         config_file = _resolve_config_file(design_dir)
         pdk_root = os.environ.get("PDK_ROOT") or None
-        run_mode = "container" if (body.get("run_mode") or "container") == "container" else "local"
+        run_mode = _coerce_run_mode(body.get("run_mode") or "container")
         if p["parent"]["pdk"]:
             pdk_root = pdk_mod.check_pdk_ready(p["parent"]["pdk"], p["parent"]["scl"] or None, run_mode).get("pdk_root") or pdk_root
         r = p["resume"] or {}
@@ -5249,6 +5251,15 @@ _BOTH_ROUTES = {
     "/api/run-note", "/api/watch", "/api/settings/pdk-root", "/api/suggest-config",
     "/api/update-check",
 }
+def _coerce_run_mode(value: Any) -> str:
+    """container, nix, or local. Nix runs LibreLane in-process inside the Nix shell."""
+    if value == "container":
+        return "container"
+    if value == "nix":
+        return "nix"
+    return "local"
+
+
 _GET_ROUTES = {
     "/api/templates", "/api/project/defaults", "/api/project/files", "/api/run-export",
     "/api/verify", "/api/cell-usage", "/api/run-stages", "/api/run-explain", "/api/problems",
@@ -5268,6 +5279,12 @@ _GET_ROUTES = {
     "/api/run-reports", "/api/read-text", "/api/provenance", "/api/design-summary", "/api/step/",
     "/api/design-dir", "/api/preflight", "/api/manual/result", "/api/pdk-layers",
 }
+from .journey_api import JOURNEY_GET, JOURNEY_POST, JOURNEY_ROUTES
+
+ROUTES.extend(JOURNEY_ROUTES)
+_POST_ROUTES |= JOURNEY_POST
+_GET_ROUTES |= JOURNEY_GET
+
 # A route in none of the sets keeps the old answer-anything behaviour, so a
 # route added elsewhere never breaks at run time; the test names it instead.
 ROUTE_METHODS: Dict[str, Tuple[str, ...]] = {

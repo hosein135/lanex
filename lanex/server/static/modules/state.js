@@ -22,7 +22,7 @@ export const state = {
   stepTiming: {},            // id -> {start, end} (ms epoch) for the run timeline
   status: { running: false, paused: false, cancelled: false, tag: null },
   mode: "auto",
-  runMode: "container",   // "container" (librelane --dockerized) | "local" (native tools)
+  runMode: "nix",   // "nix" (pinned Nix shell) | "container" | "local"
   metrics: {},
   installJobs: {},
   runProgress: { done: 0, total: 0, current: "" },

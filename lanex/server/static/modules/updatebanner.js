@@ -5,8 +5,7 @@
 // GitHub at most once a day and sends nothing about the person
 // (controller/updatecheck.py). When a newer release exists, a small card under
 // the top bar says which version, links to what's new, says how to update on
-// this platform (Windows: the new Setup; Linux and macOS: the one-line
-// installer) and can be dismissed for that version.
+// this platform (the one-line installer) and can be dismissed for that version.
 
 import { api, fmt } from "./api.js";
 import { safeStorage } from "./state.js";
@@ -28,11 +27,7 @@ export function shouldShow(s, dismissed) {
 export function bannerHtml(s) {
   const rel = s.latest || {};
   const how = s.how || {};
-  const step = how.platform === "windows"
-    ? "<div class='ub-acts'><a class='btn btn-sm btn-primary' href='" + esc(how.download || rel.url) +
-        "' target='_blank' rel='noopener'>Download LanEx Setup " + esc(rel.version) + "</a>" +
-        "<a class='btn btn-sm btn-ghost' href='" + esc(rel.url) + "' target='_blank' rel='noopener'>What's new ↗</a></div>"
-    : "<pre class='code ub-cmd' id='ub-cmd'>" + esc(how.command || "") + "</pre>" +
+  const step = "<pre class='code ub-cmd' id='ub-cmd'>" + esc(how.command || "") + "</pre>" +
       "<div class='ub-acts'><button class='btn btn-sm btn-primary' data-ub='copy'>Copy command</button>" +
         "<a class='btn btn-sm btn-ghost' href='" + esc(rel.url) + "' target='_blank' rel='noopener'>What's new ↗</a></div>";
   return (

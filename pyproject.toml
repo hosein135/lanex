@@ -50,8 +50,8 @@ classifiers = [
 # The container image tag is derived from the *installed* version at run time
 # (see controller/container_run.image_ref), so the toolchain always matches.
 # Exact pins since the Ship line: a range let pip pick librelane 3.0.16, which
-# LanEx was never tested against. windows/setup/constraints.txt pins the rest
-# of the tree (pip install -c windows/setup/constraints.txt ...).
+# LanEx was never tested against. lanex/data/constraints.txt pins the rest
+# of the tree (pip install -c lanex/data/constraints.txt ...).
 dependencies = ["librelane==3.0.4", "ciel==2.6.1"]
 
 [project.urls]

@@ -349,18 +349,10 @@ def _leave_unwritable_cwd() -> None:
 
     A long-running server's cwd is invisible to the user but not harmless: it is
     what everything defaulting to "the current directory" resolves to, and what
-    every child process inherits. On the Windows appliance the launcher
-    (``windows/launcher``) lives in ``C:\\Program Files\\LanEx`` and ``wsl.exe``
-    translates its Windows cwd into the Linux one, so the server started life in
-    ``/mnt/c/Program Files/LanEx`` — read-only for the appliance user. The visible
-    symptom was "Could not copy the SPM example: [Errno 13] Permission denied:
-    '/mnt/c/Program Files/LanEx/spm_example'"; the file picker's "Current dir"
-    root pointed at the same dead end.
-
-    ``wsl.go``'s ``cd ~`` fixes it at the source, but that lives in ``LanEx.exe``
-    and only reaches users who reinstall — whereas this file ships in the pip
-    layer, so an existing install gets the fix on a server update alone. It also
-    covers the native case: LanEx started from a read-only directory anywhere.
+    every child process inherits. A start from a read-only directory (an install
+    folder the user cannot write) used to make "copy the example" fail with
+    permission denied. This moves to the home directory when the current one
+    cannot be written, and leaves a writable directory alone.
 
     Only ever moves when the cwd is genuinely unwritable — a deliberate
     ``cd my-design && lanex`` must keep its cwd, because relative paths the user
@@ -403,8 +395,8 @@ def _write_server_record(url: str, port: int, token: Optional[str] = None) -> No
     launchers. Mode 0600: the key in it is what lets a page talk to LanEx.
 
     ``find_free_port`` may settle on 8766+ when something else owns 8765
-    (app.py:436-453), so anything outside this process — the Windows launcher in
-    ``windows/launcher``, a shortcut, a script — otherwise has to probe the whole
+    (app.py:436-453), so anything outside this process — a shortcut or a
+    script — otherwise has to probe the whole
     range to find the cockpit. This file turns that into one read.
 
     Entirely best-effort, in both directions: a failure to write must never stop
@@ -421,8 +413,6 @@ def _write_server_record(url: str, port: int, token: Optional[str] = None) -> No
 
         record = {"url": url, "port": port, "pid": os.getpid(), **current()}
         if token:
-            # The Windows launcher opens its window with this (windows/launcher
-            # probe.go reads server.json over \\wsl.localhost).
             record["key"] = token
         # Write-then-rename: a reader polling every 500 ms must never catch a
         # half-written file and conclude LanEx isn't running.

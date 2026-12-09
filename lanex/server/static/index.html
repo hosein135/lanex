@@ -23,6 +23,7 @@
   <link rel="stylesheet" href="/static/settings.css" />
   <link rel="stylesheet" href="/static/vendor/driverjs/driver.css" />
   <link rel="stylesheet" href="/static/guide.css" />
+  <link rel="stylesheet" href="/static/journey.css" />
   <link rel="stylesheet" href="/static/skeleton.css" />
   <!-- The modules the first paint needs (app.js's static imports, all of
        them): fetched side by side now instead of one import level at a time.
@@ -156,9 +157,13 @@
             </button>
             <div class="menu-sep" role="separator"></div>
             <div class="menu-lane">Engine</div>
-            <button class="menu-item menu-radio engine-btn engine-btn-active" role="menuitemradio" data-runmode="container">
+            <button class="menu-item menu-radio engine-btn engine-btn-active" role="menuitemradio" data-runmode="nix">
               <span class="radio" aria-hidden="true"></span>
-              <span class="mi-text"><b>Container</b><small>Recommended. Every EDA tool comes in LibreLane's image.</small></span>
+              <span class="mi-text"><b>Nix</b><small>Pinned Nix 2.28.5 and nixpkgs. Start with scripts/run-lanex-nix.sh.</small></span>
+            </button>
+            <button class="menu-item menu-radio engine-btn" role="menuitemradio" data-runmode="container">
+              <span class="radio" aria-hidden="true"></span>
+              <span class="mi-text"><b>Container</b><small>Every EDA tool comes in LibreLane's image.</small></span>
             </button>
             <button class="menu-item menu-radio engine-btn" role="menuitemradio" data-runmode="local">
               <span class="radio" aria-hidden="true"></span>
@@ -209,9 +214,12 @@
     <!-- Shuttle index: every tab is a die on the plate, grouped by activity.
          tabs.js / hotkeys address tabs by data-tab, so the wrappers are free. -->
     <nav class="side-tabs" role="tablist" aria-orientation="vertical" aria-label="Sections">
-      <div class="rail-group" style="--n:3">
+      <div class="rail-group" style="--n:4">
         <span class="rail-label">Design</span>
-        <button class="side-tab side-tab-active" data-tab="setup" data-tip="Your design, PDK and run settings">
+        <button class="side-tab side-tab-active" data-tab="guide" data-tip="PDK, AI, Verilog, simulation, design, flow, layout, harness">
+          <span class="ico"></span><span class="label">Guide</span>
+        </button>
+        <button class="side-tab" data-tab="setup" data-tip="Your design, PDK and run settings">
           <span class="ico"></span><span class="label">Setup</span>
         </button>
         <button class="side-tab" data-tab="ide" data-tip="Edit, lint and simulate Verilog">
@@ -260,7 +268,10 @@
   <!-- Main work area -->
   <main class="work">
     <!-- SETUP -->
-    <section class="section section-active no-project" id="sec-setup">
+    <section class="section section-active" id="sec-guide">
+      <div id="journey-root"><p class="muted">Loading the guided flow…</p></div>
+    </section>
+    <section class="section no-project" id="sec-setup">
       <div class="section-jump-stack">
         <nav class="section-jump" id="setup-jump" aria-label="Sections of this page">
           <button class="chip chip-clickable" data-jump="setup-design">Project</button>

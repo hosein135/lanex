@@ -18,8 +18,7 @@ a future edit could silently drop:
   * no `set -e` (fallback chains must degrade, not abort),
   * the default install source is the GitHub tarball (no git dependency, no
     PyPI-name-squat window before the real PyPI release),
-  * the sudo-refusal guard and the documented env knobs exist,
-  * the legacy install-wsl.sh URL keeps working as a shim.
+  * the sudo-refusal guard and the documented env knobs exist.
 """
 from __future__ import annotations
 
@@ -35,7 +34,6 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 INSTALL = REPO / "scripts" / "install.sh"
-SHIM = REPO / "scripts" / "install-wsl.sh"
 
 
 def _bash_executable() -> str:
@@ -53,10 +51,6 @@ def _bash_n(path: Path) -> None:
 
 def test_install_script_is_valid_bash() -> None:
     _bash_n(INSTALL)
-
-
-def test_shim_is_valid_bash() -> None:
-    _bash_n(SHIM)
 
 
 def test_partial_download_guard_main_on_last_line() -> None:
@@ -108,8 +102,8 @@ def test_build_tools_retry_stage_present() -> None:
 
 def test_every_pkg_stage_installs_git() -> None:
     # Regression (round 56): the universal installer dropped git — the old
-    # install-wsl.sh had it — and the in-app GDS3D build then failed on fresh
-    # WSL with "needs: git". Every Linux package stage must offer git.
+    # A missing git made the in-app GDS3D build fail with "needs: git".
+    # Every Linux package stage must offer git.
     body = INSTALL.read_text()
     for stage in ("apt_stage", "dnf_stage", "pacman_stage", "zypper_stage"):
         start = body.index(f"{stage}()")
@@ -144,12 +138,6 @@ def test_gds3d_stage_present_and_skippable() -> None:
     main_start = body.index("main() {")
     assert "gds3d_stage" in body[main_start:]
     assert body.index("verify_install", main_start) < body.index("gds3d_stage", main_start)
-
-
-def test_shim_delegates_to_universal_installer() -> None:
-    body = SHIM.read_text()
-    assert "install.sh" in body
-    assert "curl" in body and "wget" in body
 
 
 def test_readme_points_at_universal_installer() -> None:
@@ -211,10 +199,10 @@ def _run_with_fake_curl(tmp_path: Path, *args: str, stdin: str | None = None,
                           input=stdin, env=env, capture_output=True, text=True, cwd=tmp_path)
 
 
-def test_release_stamp_matches_in_both_scripts_and_any_head_tag() -> None:
-    # Fails on a tagged checkout whose installers would install main or
+def test_release_stamp_matches_any_head_tag() -> None:
+    # Fails on a tagged checkout whose installer would install main or
     # another release: "not main in a tagged build".
-    assert _stamp_of(INSTALL) == _stamp_of(SHIM)
+    assert _stamp_of(INSTALL)
     res = subprocess.run([sys.executable, "-I", str(STAMPER), "--check"], cwd=REPO,
                          capture_output=True, text=True)
     assert res.returncode == 0, res.stderr + res.stdout
@@ -232,10 +220,10 @@ def test_default_ref_is_the_stamp() -> None:
     assert res.stdout.strip().endswith("/tar.gz/" + _stamp_of(INSTALL))
 
 
-def test_stamper_writes_both_scripts_and_refuses_non_tags(tmp_path: Path, monkeypatch) -> None:
+def test_stamper_writes_the_installer_and_refuses_non_tags(tmp_path: Path, monkeypatch) -> None:
     mod = _stamper()
     copies = []
-    for src in (INSTALL, SHIM):
+    for src in (INSTALL,):
         dst = tmp_path / src.name
         dst.write_text(src.read_text(), newline="\n")
         copies.append(dst)
@@ -257,29 +245,10 @@ def test_piped_stamped_installer_hands_over_to_the_release_copy(tmp_path: Path) 
     assert "ref=v9.9.9 boot=1 args=--help" in res.stdout
 
 
-def test_shim_fails_loudly_when_the_download_fails(tmp_path: Path) -> None:
-    shim = tmp_path / "install-wsl.sh"          # no sibling install.sh here
-    shim.write_text(SHIM.read_text(), newline="\n")
-    res = _run_with_fake_curl(tmp_path, str(shim), fail=True)
-    assert res.returncode != 0
-    assert "Could not download the LanEx installer" in res.stderr
-    assert "handover" not in res.stdout
-
-
-def test_shim_runs_the_downloaded_installer_with_its_arguments(tmp_path: Path) -> None:
-    shim = tmp_path / "install-wsl.sh"
-    shim.write_text(SHIM.read_text(), newline="\n")
-    res = _run_with_fake_curl(tmp_path, str(shim), "--profile", "minimal")
-    assert res.returncode == 0, res.stderr
-    ref = _stamp_of(SHIM)
-    assert f"/{ref}/scripts/install.sh ref={ref} boot=1 args=--profile minimal" in res.stdout
-
-
 def test_every_network_fetch_checks_its_result() -> None:
-    for path in (INSTALL, SHIM):
-        body = path.read_text()
-        # bash -c "$(curl ...)" runs an empty script and succeeds when curl fails.
-        assert 'bash -c "$(curl' not in body and 'bash -c "$(wget' not in body, path.name
+    body = INSTALL.read_text()
+    # bash -c "$(curl ...)" runs an empty script and succeeds when curl fails.
+    assert 'bash -c "$(curl' not in body and 'bash -c "$(wget' not in body
 
 
 # --- PATH line and the /usr/local/bin link (audit 4.1) -----------------------

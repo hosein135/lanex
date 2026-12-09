@@ -344,9 +344,6 @@ check("update banner: shown for a newer release unless that version was dismisse
   assert.match(h, /What's new/);
   assert.match(h, /LANEX_REF=v1\.1\.0 bash/);
   assert.match(h, /data-ub='dismiss'/);
-  const w = UB.bannerHtml({ ...s, how: { platform: "windows", text: "Download the new LanEx Setup.", download: "https://github.com/lanex-eda/lanex/releases/download/v1.1.0/LanEx-Setup.exe" } });
-  assert.match(w, /href='https:\/\/github\.com\/lanex-eda\/lanex\/releases\/download\/v1\.1\.0\/LanEx-Setup\.exe'/);
-  assert.ok(!/<pre/.test(w), "Windows gets the installer, not a shell command");
   const bad = UB.bannerHtml({ ...s, latest: { ...s.latest, version: "<img src=x>" } });
   assert.ok(!/<img/.test(bad), "release data is escaped");
 });

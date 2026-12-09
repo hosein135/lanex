@@ -5,13 +5,13 @@ The one-liner (curl .../main/scripts/install.sh | bash) installs the ref in
 LANEX_RELEASE_REF, so a release must stamp its own tag there before it is
 tagged:
 
-    python scripts/stamp_release_ref.py v1.1.0     # writes both scripts
+    python scripts/stamp_release_ref.py v1.1.0     # writes scripts/install.sh
     git commit -am "chore(release): stamp v1.1.0 into the installers"
     git tag v1.1.0
 
     python scripts/stamp_release_ref.py --check    # what CI and the build run
 
---check fails when the two scripts disagree, when the stamp is not a ref
+--check fails when the stamp is not a ref
 shape, or when HEAD is exactly at a v* tag whose name is not the stamp (a
 tagged build that would install main, or another release). On an untagged
 commit "main" passes with a warning: that is the development line before the
@@ -26,7 +26,7 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-SCRIPTS = (REPO_ROOT / "scripts" / "install.sh", REPO_ROOT / "scripts" / "install-wsl.sh")
+SCRIPTS = (REPO_ROOT / "scripts" / "install.sh",)
 STAMP_RX = re.compile(r'^LANEX_RELEASE_REF="([^"\n]*)"$', re.M)
 TAG_RX = re.compile(r"^v\d+\.\d+\.\d+(?:[-.][0-9A-Za-z.-]+)?$")
 
@@ -53,7 +53,7 @@ def check() -> int:
     stamps = read_stamps()
     values = set(stamps.values())
     if len(values) != 1:
-        print("install.sh and install-wsl.sh carry different LANEX_RELEASE_REF values: "
+        print("install scripts carry different LANEX_RELEASE_REF values: "
               + ", ".join(f"{p.name}={v}" for p, v in stamps.items()), file=sys.stderr)
         return 1
     stamp = values.pop()
