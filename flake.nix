@@ -17,22 +17,69 @@
     librelane.inputs.nix-eda.follows = "nix-eda";
   };
 
-  outputs = { self, nixpkgs, librelane, ... }:
+  outputs = { self, nixpkgs, nixpkgs_eda, librelane, ... }:
     let
       systems = [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ];
     in {
+      # LibreLane and nix-eda replace these with their own source builds:
+      # Yosys 0.62, OpenROAD, OpenSTA, ABC, OR-Tools 9.14, Magic, KLayout,
+      # Icarus (a git snapshot), Verilator 5.044, and GHDL. nixpkgs already
+      # has Hydra builds of the same tools. Netgen stays nix-eda's package:
+      # nixpkgs' `netgen` is the NGSolve mesh generator, and `netgen-vlsi`
+      # is not in this pin.
       devShells = nixpkgs.lib.genAttrs systems (system:
         let
           pkgs = librelane.legacyPackages.${system};
-          ll = pkgs.python3.pkgs.librelane;
+          npkgs = nixpkgs_eda.legacyPackages.${system};
+          lib = pkgs.lib;
+          # LibreLane calls yosys.withPlugins / yosys.withPythonPackages and
+          # openroad.withPythonPackages. The nixpkgs binaries do not carry
+          # those wrappers, so add them around the already-built packages.
+          withPython = target:
+            let
+              call = target': pkglist:
+                pkgs.buildPythonEnvForInterpreter {
+                  target = lib.extendDerivation true { python3 = npkgs.python3; } target';
+                  inherit lib;
+                  inherit (pkgs) buildEnv makeBinaryWrapper;
+                }
+                pkglist;
+            in
+            (pkglist: call target pkglist)
+            // {
+              override = args: pkglist: call (args.target or target) pkglist;
+            };
+          yosys = lib.extendDerivation true {
+            python3 = npkgs.python3;
+            withPlugins = plugins:
+              lib.extendDerivation true { python3 = npkgs.python3; } (npkgs.yosys.withPlugins plugins);
+            withPythonPackages = withPython npkgs.yosys;
+          } npkgs.yosys;
+          openroad = lib.extendDerivation true {
+            python3 = npkgs.python3;
+            withPythonPackages = withPython npkgs.openroad;
+          } npkgs.openroad;
+          ll = pkgs.python3.pkgs.librelane.override {
+            inherit yosys openroad;
+            # nixpkgs OpenROAD ships the sta binary; there is no separate OpenSTA package.
+            opensta = npkgs.openroad;
+            verilator = npkgs.verilator;
+            iverilog = npkgs.iverilog;
+            magic-vlsi = npkgs.magic-vlsi;
+            klayout-app = npkgs.klayout;
+            klayout = npkgs.klayout;
+            yosys-plugin-set = [ ];
+          };
           py = pkgs.python3.withPackages (_ps: [ ll ]);
         in {
           default = pkgs.mkShell {
-            packages = [ py pkgs.git pkgs.gtkwave pkgs.iverilog pkgs.graphviz ] ++ ll.includedTools;
+            packages = [ py ]
+              ++ ll.includedTools
+              ++ [ npkgs.git npkgs.gtkwave npkgs.graphviz npkgs.coreutils ];
             shellHook = ''
               export LANEX_NIX=1
               export PYTHONNOUSERSITE=1
-              export PYTHONPATH="${self}''${PYTHONPATH:+:}$PYTHONPATH"
+              export PATH="${py}/bin:${pkgs.lib.makeBinPath ll.includedTools}:$PATH"
             '';
           };
         });

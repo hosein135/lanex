@@ -1,10 +1,19 @@
-# Documented shell contents. The flake builds the real shell from the LibreLane
-# package set (nix-eda plus the LibreLane overlay), same pins as .tack/pins.toml.
+# The flake is the shell that actually runs. It uses nixpkgs Hydra builds for
+# Yosys, OpenROAD (and its sta binary), Magic, KLayout, Icarus, Verilator,
+# GTKWave, and Graphviz. nix-eda still supplies VLSI Netgen, because nixpkgs'
+# `netgen` is a different program and this pin has no `netgen-vlsi`.
 { pkgs }:
-let
-  ll = pkgs.python3.pkgs.librelane;
-  py = pkgs.python3.withPackages (_ps: [ ll ]);
-in
 pkgs.mkShell {
-  packages = [ py pkgs.git pkgs.gtkwave pkgs.iverilog pkgs.graphviz ] ++ ll.includedTools;
+  packages = with pkgs; [
+    yosys
+    openroad
+    magic-vlsi
+    klayout
+    iverilog
+    verilator
+    gtkwave
+    graphviz
+    git
+    coreutils
+  ];
 }

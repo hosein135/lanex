@@ -1029,29 +1029,33 @@ def _strategy_scoop(env: Dict[str, Any], key: str) -> Optional[List[str]]:
     return mapping.get(key)
 
 
-# ---- Strategy: Nix (nixpkgs) ----
-# Nix is LibreLane's officially-supported way to get the full toolchain, and
-# nixpkgs packages every tool (Magic is `magic-vlsi`, the LVS Netgen is
-# `netgen-lvs`). Requires experimental flakes to be enabled for `nix profile`.
-@_strategy(["nix"], "nix profile install (nixpkgs)", priority=70)
+# ---- Strategy: Nix ----
+# Hydra builds from the nixpkgs pin. nix-eda/LibreLane expressions of the
+# same tools are source builds. Netgen stays nix-eda: nixpkgs `netgen` is
+# the NGSolve mesh generator, and this pin has no `netgen-vlsi`.
+_NIXPKGS_EDA = "github:nixos/nixpkgs/b3aad468604d3e488d627c0b43984eb60e75e782"
+_NIX_EDA = "github:fossi-foundation/nix-eda/8f990fb77529c09e540e453cd836af9930ec58db"
+
+
+@_strategy(["nix"], "nix profile install (pinned Nix builds)", priority=70)
 def _strategy_nix(env: Dict[str, Any], key: str) -> Optional[List[str]]:
-    attr = {
-        "yosys": "yosys",
-        "openroad": "openroad",
-        "klayout": "klayout",
-        "verilator": "verilator",
-        "iverilog": "verilog",
-        "magic": "magic-vlsi",
-        "netgen": "netgen-lvs",
-        "graphviz": "graphviz",
-        "gtkwave": "gtkwave",
+    spec = {
+        "yosys": f"{_NIXPKGS_EDA}#yosys",
+        "openroad": f"{_NIXPKGS_EDA}#openroad",
+        "klayout": f"{_NIXPKGS_EDA}#klayout",
+        "verilator": f"{_NIXPKGS_EDA}#verilator",
+        "iverilog": f"{_NIXPKGS_EDA}#iverilog",
+        "magic": f"{_NIXPKGS_EDA}#magic-vlsi",
+        "netgen": f"{_NIX_EDA}#netgen",
+        "graphviz": f"{_NIXPKGS_EDA}#graphviz",
+        "gtkwave": f"{_NIXPKGS_EDA}#gtkwave",
     }.get(key)
-    if not attr:
+    if not spec:
         return None
     return [
         "nix",
         "--extra-experimental-features", "nix-command flakes",
-        "profile", "install", f"nixpkgs#{attr}",
+        "profile", "install", "--accept-flake-config", spec,
     ]
 
 
