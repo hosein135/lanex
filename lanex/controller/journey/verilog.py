@@ -85,3 +85,35 @@ def top_module(modules: List[Dict[str, Any]]) -> str:
                 used.add(inst["kind"])
     roots = [m["name"] for m in modules if m["name"] not in used]
     return roots[-1] if roots else (modules[-1]["name"] if modules else "top")
+
+
+SAMPLE_RTL = """
+module inv(input a, output y);
+  assign y = ~a;
+endmodule
+
+module nand2(input a, input b, output y);
+  assign y = ~(a & b);
+endmodule
+
+module counter(input clk, input rst_n, output reg [3:0] q);
+  always @(posedge clk or negedge rst_n) begin
+    if (!rst_n) q <= 4'd0;
+    else q <= q + 4'd1;
+  end
+endmodule
+
+module top(
+  input clk,
+  input rst_n,
+  input a,
+  input b,
+  output y,
+  output [3:0] q
+);
+  wire na;
+  inv u_inv (.a(a), .y(na));
+  nand2 u_nand (.a(na), .b(b), .y(y));
+  counter u_cnt (.clk(clk), .rst_n(rst_n), .q(q));
+endmodule
+"""

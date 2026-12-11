@@ -149,7 +149,16 @@ function mcpBody() {
     <label>API key <input id="jy-key" type="password" autocomplete="off"></label>
     <div class="jy-skills">${skills}</div>
     <label>File <input id="jy-file" type="file"></label>
-    <button type="button" class="btn btn-primary" id="jy-connect">Connect</button>`;
+    <button type="button" class="btn btn-primary" id="jy-connect">Connect</button>
+    ${sampleCard()}`;
+}
+
+function sampleCard() {
+  return `<div class="jy-sample">
+    <h3>Sample design</h3>
+    <p>Four modules: an inverter, a NAND gate, a 4-bit counter, and a top that wires them together. This skips the AI provider and the Verilog question and opens Simulation.</p>
+    <button type="button" class="btn" id="jy-sample">Use the sample</button>
+  </div>`;
 }
 
 function chatBody() {
@@ -157,6 +166,7 @@ function chatBody() {
   return `<h2>Ask for Verilog</h2>
     <p>The reply is saved as Verilog only. Symbols and a testbench are written for each module.</p>
     <p class="muted">${connectionLine()}</p>
+    ${sampleCard()}
     <textarea id="jy-prompt" rows="5" placeholder="A hierarchical FIFO with a counter and a full flag"></textarea>
     <button type="button" class="btn btn-primary" id="jy-ask">Ask</button>
     <button type="button" class="btn" id="jy-savev">Save Verilog</button>
@@ -270,6 +280,10 @@ function wire(host) {
       state.selectedPdk = pdk;
       state.selectedScl = scl;
     } catch (ex) { toast.show(ex.message, "error"); }
+  });
+  on("jy-sample", async () => {
+    try { await call("use-sample", {}); toast.show("Sample loaded. Simulation is open.", "success"); }
+    catch (ex) { toast.show(ex.message, "error"); }
   });
   on("jy-connect", async () => {
     const skills = [...host.querySelectorAll(".jy-skill:checked")].map((n) => n.value);

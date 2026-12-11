@@ -272,6 +272,30 @@ def test_gemini_connects_with_an_ai_studio_key(tmp_path: Path, monkeypatch):
     assert "hidden" not in mcp._gemini_text(reply)
 
 
+def test_sample_skips_ai_and_opens_simulation(tmp_path: Path, monkeypatch):
+    design = tmp_path / "chip"
+    design.mkdir()
+    with pytest.raises(ValueError):
+        service.dispatch("use-sample", {}, str(design))
+    service.dispatch("select-pdk", {"pdk": "sky130A", "scl": "sky130_fd_sc_hd"}, str(design))
+    seen = {}
+
+    def run_pair(sources, tb, module, timeout=8):
+        seen["sources"] = list(sources)
+        return {"module": module, "ok": True, "log": "ok", "vcd": "$enddefinitions $end\n"}
+
+    monkeypatch.setattr(simmod, "run_pair", run_pair)
+    view = service.dispatch("use-sample", {}, str(design))
+    assert view["unlocked"] == 4
+    assert view["mcp"]["connected"] is False
+    assert view["top"] == "top"
+    assert {m["name"] for m in view["modules"]} == {"inv", "nand2", "counter", "top"}
+    assert (design / "src" / "top.v").is_file()
+    assert (design / "verify" / "counter_tb.v").is_file()
+    service.dispatch("simulate", {}, str(design))
+    assert len(seen["sources"]) == 4
+
+
 def test_gemini_auth_key_stays_out_of_the_url(tmp_path: Path, monkeypatch):
     from lanex.controller.journey import mcp
 

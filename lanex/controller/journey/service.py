@@ -23,6 +23,7 @@ def dispatch(action: str, body: Dict[str, Any], design_dir: Optional[str]) -> Di
         "upload": _upload,
         "chat": _chat,
         "commit-verilog": _commit,
+        "use-sample": _use_sample,
         "simulate": _simulate,
         "ack-waves": _ack,
         "design": _design_get,
@@ -213,8 +214,22 @@ def _chat(state: Dict[str, Any], body: Dict[str, Any], design_dir: Optional[str]
 def _commit(state: Dict[str, Any], body: Dict[str, Any], design_dir: Optional[str]) -> None:
     if state["unlocked"] < 3:
         raise ValueError("Generate Verilog before saving it.")
-    src = str(body.get("verilog") or state.get("last_verilog") or "")
-    src = verilog.extract_verilog(src)
+    _save_verilog(state, str(body.get("verilog") or state.get("last_verilog") or ""), design_dir)
+    levels.unlock(state, 3)
+
+
+def _use_sample(state: Dict[str, Any], body: Dict[str, Any], design_dir: Optional[str]) -> None:
+    """Load a hierarchical sample and open Simulation, without an AI provider."""
+    if state["unlocked"] < 2:
+        raise ValueError("Select a PDK first.")
+    _save_verilog(state, verilog.SAMPLE_RTL, design_dir)
+    state["last_verilog"] = verilog.extract_verilog(verilog.SAMPLE_RTL)
+    state["last_verilog_error"] = ""
+    levels.unlock(state, 4)
+
+
+def _save_verilog(state: Dict[str, Any], src_text: str, design_dir: Optional[str]) -> None:
+    src = verilog.extract_verilog(src_text)
     modules = verilog.parse_modules(src)
     if not modules:
         raise ValueError("No modules to save.")
@@ -246,7 +261,6 @@ def _commit(state: Dict[str, Any], body: Dict[str, Any], design_dir: Optional[st
     state["top"] = top
     state["sim"] = {"ok": False, "viewed": False, "results": []}
     state["design_ready"] = False
-    levels.unlock(state, 3)
 
 
 def _write_config(root: Path, top: str, pdk: str, scl: str, modules: List[str]) -> None:
@@ -277,14 +291,15 @@ def _simulate(state: Dict[str, Any], body: Dict[str, Any], design_dir: Optional[
     results = []
     vcd_dir = root / "sim"
     vcd_dir.mkdir(parents=True, exist_ok=True)
+    src_dir = root / "src"
+    sources = sorted(str(p) for p in src_dir.glob("*.v")) if src_dir.is_dir() else []
     for module in state["modules"]:
         name = module["name"]
-        src = root / "src" / f"{name}.v"
         tb_path = root / "verify" / f"{name}_tb.v"
-        if not src.is_file() or not tb_path.is_file():
+        if not sources or not tb_path.is_file():
             results.append({"module": name, "ok": False, "log": "Missing source or testbench.", "vcd": ""})
             continue
-        outcome = simulate.run_pair([str(src)], tb_path.read_text(encoding="utf-8"), name)
+        outcome = simulate.run_pair(sources, tb_path.read_text(encoding="utf-8"), name)
         if outcome.get("vcd"):
             vcd_path = vcd_dir / f"{name}.vcd"
             vcd_path.write_text(outcome["vcd"], encoding="utf-8")
